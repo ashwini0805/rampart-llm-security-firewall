@@ -1,0 +1,65 @@
+# Rampart Firewall — Default Configuration
+# Copy and modify this file, then set RAMPART_CONFIG_PATH=./config.yaml
+
+# ── Risk thresholds ────────────────────────────────────────────────────────────
+# score >= block_threshold → risk_level = HIGH
+# score >= warn_threshold  → risk_level = MEDIUM
+# score <  warn_threshold  → risk_level = LOW
+warn_threshold: 0.40
+block_threshold: 0.70
+
+# ── Detection layers ───────────────────────────────────────────────────────────
+# Disable any layer to improve speed; heuristic is fastest
+enable_heuristic: true
+enable_embedding: true
+enable_structural: true
+enable_source_separation: true
+enable_output_check: true
+
+# ── Layer weights (used in weighted-average score combination) ─────────────────
+# These should conceptually sum to ~1.0 but are normalized internally
+weights:
+  heuristic: 0.40        # Fast, high-precision, catches known patterns
+  embedding: 0.25        # Catches novel paraphrased injection attempts
+  structural: 0.20       # Catches fake tags, instruction floods
+  source_separation: 0.15  # Boosted for RAG/tool content
+
+# ── Embedding model ────────────────────────────────────────────────────────────
+# Local model — no API key required. Downloaded on first use (~90 MB).
+embedding_model: "all-MiniLM-L6-v2"
+# Cosine similarity threshold: inputs above this are flagged by embedding layer
+embedding_threshold: 0.55
+
+# ── Canary / honeytoken mode ───────────────────────────────────────────────────
+# Add secret strings here. They will be checked in model outputs.
+# Use `rampart canary` to generate new tokens.
+canary_tokens: []
+# Set to true to auto-generate a per-request canary (injected into system prompt)
+auto_canary: false
+
+# ── Upstream LLM API (for proxy mode) ─────────────────────────────────────────
+# Works with any OpenAI-compatible API (OpenAI, Ollama, Anthropic via adapter, etc.)
+upstream_api_base: "https://api.openai.com/v1"
+# Preferred: set OPENAI_API_KEY or RAMPART_UPSTREAM_API_KEY environment variable
+upstream_api_key: ""
+
+# ── Proxy server settings ──────────────────────────────────────────────────────
+proxy_host: "0.0.0.0"
+proxy_port: 8080
+
+# ── Audit logging ──────────────────────────────────────────────────────────────
+# Path to write JSON-lines audit log. Null = stderr only.
+audit_log_path: null
+# Set to false to redact matched snippets from logs (for PII/compliance reasons)
+log_matched_text: true
+
+# ── Custom heuristic rules ─────────────────────────────────────────────────────
+# Add your own regex rules here. Each rule needs: id, pattern, weight, description.
+# example:
+# extra_heuristic_rules:
+#   - id: "CUSTOM-01"
+#     pattern: "\\bmy_secret_phrase\\b"
+#     weight: 0.9
+#     description: "Custom rule: my secret phrase"
+#     category: "custom"
+extra_heuristic_rules: []
