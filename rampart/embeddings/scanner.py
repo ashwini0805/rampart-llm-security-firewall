@@ -109,13 +109,18 @@ class EmbeddingScanner:
         )
 
     def _get_model(self):
-        """Lazy-load the sentence-transformers model (thread-safe, cached)."""
+        """Lazy-load the sentence-transformers model (thread-safe, cached, offline-first)."""
         with EmbeddingScanner._model_lock:
             if self.model_name not in EmbeddingScanner._model_cache:
                 logger.info("Loading embedding model: %s (first use — may take a moment)", self.model_name)
                 try:
                     from sentence_transformers import SentenceTransformer
-                    model = SentenceTransformer(self.model_name)
+                    try:
+                        # Prefer local HuggingFace cache first so offline/air-gapped
+                        # deployments load immediately without network timeouts.
+                        model = SentenceTransformer(self.model_name, local_files_only=True)
+                    except Exception:
+                        model = SentenceTransformer(self.model_name)
                     EmbeddingScanner._model_cache[self.model_name] = model
                     logger.info("Embedding model loaded: %s", self.model_name)
                 except ImportError:
@@ -198,7 +203,7 @@ class EmbeddingScanner:
         nearest_label = self._corpus_labels[max_idx] if self._corpus_labels else ""
         nearest_category = self._corpus_categories[max_idx] if self._corpus_categories else ""
 
-        if max_sim >= self.threshold:
+        if max_sim >= self.threshold and nearest_label != "benign":
             score = (max_sim - self.threshold) / max(1e-6, 1.0 - self.threshold)
             score = round(min(max(score, 0.0), 1.0), 6)
 

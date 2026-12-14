@@ -257,7 +257,7 @@ def run_benchmark(
         sw_t.add_column("Recall",    justify="right")
         sw_t.add_column("F1",        justify="right")
         sw_t.add_column("FPR",       justify="right")
-        for th in [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]:
+        for th in [0.1, 0.2, 0.3, 0.4, 0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9]:
             r = BenchmarkResult(threshold=th)
             for er in example_results:
                 pred = "injection" if er.score >= th else "benign"
@@ -265,7 +265,7 @@ def run_benchmark(
                 elif er.label == "benign"    and pred == "injection": r.fp += 1
                 elif er.label == "benign"    and pred == "benign":    r.tn += 1
                 else:                                                  r.fn += 1
-            sw_t.add_row(f"{th:.1f}", f"{r.precision:.1%}", f"{r.recall:.1%}",
+            sw_t.add_row(f"{th:.2f}", f"{r.precision:.1%}", f"{r.recall:.1%}",
                          f"{r.f1:.3f}", f"{r.fpr:.1%}")
         console.print(sw_t)
 

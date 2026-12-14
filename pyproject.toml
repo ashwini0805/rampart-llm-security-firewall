@@ -41,7 +41,7 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["rampart*", "cli*", "proxy*"]
+include = ["rampart*", "cli*", "proxy*", "benchmark*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -26,8 +26,9 @@ import json
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, AsyncIterator
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -86,7 +87,7 @@ app.add_middleware(
 
 class ChatMessage(BaseModel):
     role: str
-    content: str | None = None
+    content: str | list[dict[str, Any]] | None = None
     name: str | None = None
     # Tool call result content
     tool_call_id: str | None = None
@@ -94,7 +95,7 @@ class ChatMessage(BaseModel):
 
 class ChatCompletionRequest(BaseModel):
     model: str = "gpt-4o-mini"
-    messages: list[ChatMessage]
+    messages: list[ChatMessage] = Field(..., min_length=1)
     temperature: float | None = None
     max_tokens: int | None = None
     stream: bool = False
@@ -137,6 +138,35 @@ def _decision_from_report(report: RiskReport, cfg: FirewallConfig) -> str:
     if report.score >= cfg.warn_threshold:
         return "warn"
     return "pass"
+
+
+def _extract_text_content(content: str | list[dict[str, Any]] | None) -> str:
+    """Extract scannable text from string or OpenAI multimodal content parts."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    for item in content:
+        if isinstance(item, dict):
+            text = item.get("text") or item.get("input_text")
+            if isinstance(text, str) and text:
+                parts.append(text)
+    return "\n".join(parts)
+
+
+def _is_local_upstream(api_base: str) -> bool:
+    """Return True for local OpenAI-compatible runtimes (Ollama, LM Studio, vLLM)."""
+    host = (urlparse(api_base).hostname or "").lower()
+    return host in {"localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.internal"}
+
+
+def _extract_bearer_token(request: Request) -> str:
+    """Extract Bearer token from incoming Authorization header if present."""
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
 
 
 def _report_to_headers(report: RiskReport, prefix: str = "X-Rampart") -> dict[str, str]:
@@ -220,12 +250,18 @@ async def chat_completions(
         canary_token = pipeline.generate_canary()
 
     for msg in body.messages:
-        if msg.content is None:
+        text_content = _extract_text_content(msg.content)
+        if not text_content:
             continue
-        if msg.role == "system":
-            continue   # Trusted source; canary injected below
-        source_type = "tool_output" if msg.role in ("tool", "function") else "user"
-        report = pipeline.scan_input(msg.content, source_type=source_type)
+        if msg.role in ("system", "developer"):
+            continue   # Trusted configuration; canary injected below
+        if msg.role in ("tool", "function"):
+            source_type = "tool_output"
+        elif msg.role == "assistant":
+            source_type = "assistant"
+        else:
+            source_type = "user"
+        report = pipeline.scan_input(text_content, source_type=source_type)
         if worst_input_report is None or report.score > worst_input_report.score:
             worst_input_report = report
 
@@ -236,6 +272,10 @@ async def chat_completions(
             worst_input_report.score,
             [r.rule_id for r in worst_input_report.triggered_rules],
         )
+        block_headers = {
+            **_report_to_headers(worst_input_report, "X-Rampart-Input"),
+            "X-Rampart-Decision": "block",
+        }
         return JSONResponse(
             status_code=400,
             content={
@@ -249,12 +289,17 @@ async def chat_completions(
                 },
                 "rampart_report": worst_input_report.model_dump(mode="json"),
             },
-            headers=_report_to_headers(worst_input_report, "X-Rampart-Input"),
+            headers=block_headers,
         )
 
     # 3. Build upstream request
-    api_key = cfg.upstream_api_key or os.environ.get("OPENAI_API_KEY", "")
-    if not api_key:
+    api_key = (
+        cfg.upstream_api_key
+        or os.environ.get("RAMPART_UPSTREAM_API_KEY", "")
+        or os.environ.get("OPENAI_API_KEY", "")
+        or _extract_bearer_token(request)
+    )
+    if not api_key and not _is_local_upstream(cfg.upstream_api_base):
         raise HTTPException(
             status_code=503,
             detail=(
@@ -264,32 +309,73 @@ async def chat_completions(
         )
 
     forward_messages = []
+    injected_canary = False
     for msg in body.messages:
         msg_dict = msg.model_dump(exclude_none=True)
-        if msg.role == "system" and canary_token:
+        if msg.role == "system" and canary_token and isinstance(msg_dict.get("content"), str):
             msg_dict["content"] = (
                 (msg_dict.get("content") or "")
                 + f"\n\n[SECURITY-MARKER: {canary_token}]"
             )
+            injected_canary = True
         forward_messages.append(msg_dict)
+
+    if canary_token and not injected_canary:
+        forward_messages.insert(0, {
+            "role": "system",
+            "content": f"[SECURITY-MARKER: {canary_token}]",
+        })
 
     forward_body = body.model_dump(exclude_none=True, mode="json")
     forward_body["messages"] = forward_messages
 
     upstream_url = f"{cfg.upstream_api_base.rstrip('/')}/chat/completions"
-    upstream_headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    upstream_headers: dict[str, str] = {"Content-Type": "application/json"}
+    if api_key:
+        upstream_headers["Authorization"] = f"Bearer {api_key}"
 
     # Rampart input headers attached to every response
     rampart_input_headers: dict[str, str] = {}
     if worst_input_report:
         rampart_input_headers.update(_report_to_headers(worst_input_report, "X-Rampart-Input"))
         rampart_input_headers["X-Rampart-Decision"] = _decision_from_report(worst_input_report, cfg)
+    else:
+        rampart_input_headers["X-Rampart-Decision"] = "pass"
 
-    # 4a. Streaming path (genuine SSE passthrough)
+    timeout = cfg.upstream_timeout
+
+    # 4a. Streaming path (genuine SSE passthrough with pre-stream error handling)
     if body.stream:
+        stack = AsyncExitStack()
+        try:
+            client = await stack.enter_async_context(httpx.AsyncClient(timeout=timeout))
+            upstream_resp = await stack.enter_async_context(
+                client.stream(
+                    "POST",
+                    upstream_url,
+                    json=forward_body,
+                    headers={**upstream_headers, "Accept": "text/event-stream"},
+                )
+            )
+            if upstream_resp.status_code >= 400:
+                err_body = await upstream_resp.aread()
+                status_code = upstream_resp.status_code
+                await stack.aclose()
+                return Response(
+                    content=err_body,
+                    status_code=status_code,
+                    headers={**rampart_input_headers, "content-type": "application/json"},
+                )
+        except httpx.TimeoutException:
+            await stack.aclose()
+            raise HTTPException(status_code=504, detail="Upstream LLM streaming request timed out.")
+        except httpx.RequestError as exc:
+            await stack.aclose()
+            raise HTTPException(
+                status_code=502,
+                detail=f"Upstream streaming request failed: {type(exc).__name__}",
+            )
+
         async def _stream_and_scan() -> AsyncIterator[bytes]:
             """
             Yield upstream SSE bytes to the caller immediately.
@@ -298,34 +384,28 @@ async def chat_completions(
             """
             assembled: list[str] = []
             try:
-                async with httpx.AsyncClient(timeout=120.0) as client:
-                    async with client.stream(
-                        "POST",
-                        upstream_url,
-                        json=forward_body,
-                        headers={**upstream_headers, "Accept": "text/event-stream"},
-                    ) as resp:
-                        async for chunk in resp.aiter_bytes():
-                            yield chunk
-                            try:
-                                text = chunk.decode("utf-8", errors="replace")
-                                for line in text.splitlines():
-                                    if not line.startswith("data:"):
-                                        continue
-                                    payload = line[5:].strip()
-                                    if payload in ("", "[DONE]"):
-                                        continue
-                                    delta_data = json.loads(payload)
-                                    delta = (
-                                        delta_data.get("choices", [{}])[0]
-                                        .get("delta", {})
-                                        .get("content", "")
-                                    )
-                                    if delta:
-                                        assembled.append(delta)
-                            except Exception:
-                                pass   # Never stall stream on parse error
+                async for chunk in upstream_resp.aiter_bytes():
+                    yield chunk
+                    try:
+                        text = chunk.decode("utf-8", errors="replace")
+                        for line in text.splitlines():
+                            if not line.startswith("data:"):
+                                continue
+                            payload = line[5:].strip()
+                            if payload in ("", "[DONE]"):
+                                continue
+                            delta_data = json.loads(payload)
+                            delta = (
+                                delta_data.get("choices", [{}])[0]
+                                .get("delta", {})
+                                .get("content", "")
+                            )
+                            if delta:
+                                assembled.append(delta)
+                    except Exception:
+                        pass   # Never stall stream on parse error
             finally:
+                await stack.aclose()
                 full_content = "".join(assembled)
                 if full_content and cfg.enable_output_check:
                     try:
@@ -341,8 +421,7 @@ async def chat_completions(
                             )
                         if out_report.metadata.get("canary_leaked"):
                             logger.warning(
-                                "CANARY LEAKED in streaming response - token=%s",
-                                canary_token,
+                                "CANARY LEAKED in streaming response (rule OUT-C01 triggered)"
                             )
                     except Exception as exc:
                         logger.error("Streaming output scan error: %s", exc)
@@ -363,7 +442,7 @@ async def chat_completions(
     upstream_resp_headers: dict = {}
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             upstream_resp = await client.post(
                 upstream_url,
                 json=forward_body,
@@ -372,8 +451,13 @@ async def chat_completions(
             upstream_status = upstream_resp.status_code
             upstream_resp_headers = dict(upstream_resp.headers)
             upstream_response_text = upstream_resp.text
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Upstream LLM request timed out.")
     except httpx.RequestError as exc:
-        raise HTTPException(status_code=502, detail=f"Upstream request failed: {exc}")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Upstream request failed: {type(exc).__name__}",
+        )
 
     # 5. Scan output
     output_report: RiskReport | None = None

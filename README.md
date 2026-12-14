@@ -88,7 +88,14 @@ rampart serve
 rampart serve --config ./config.yaml --port 9000
 ```
 
-Point your application at `http://localhost:8080/v1/chat/completions` instead of `https://api.openai.com/v1/chat/completions`. The API shape is identical (OpenAI-compatible).
+For local OpenAI-compatible servers (**Ollama** or **LM Studio**), no API key is required:
+```bash
+export RAMPART_UPSTREAM_API_BASE="http://localhost:11434/v1"  # Ollama
+# or http://localhost:1234/v1 for LM Studio
+firewall serve --config config.yaml
+```
+
+Point your application at `http://localhost:8080/v1/chat/completions` instead of `https://api.openai.com/v1/chat/completions`. The API shape is identical (OpenAI-compatible, including `stream: true` SSE passthrough).
 
 ---
 
@@ -98,8 +105,8 @@ All settings live in `config.yaml`. Copy and modify it:
 
 ```yaml
 # Risk thresholds — adjust to tune sensitivity
-warn_threshold: 0.40   # score ≥ this → MEDIUM risk
-block_threshold: 0.70  # score ≥ this → HIGH risk (proxy returns 400)
+warn_threshold: 0.45   # score ≥ this → MEDIUM risk
+block_threshold: 0.75  # score ≥ this → HIGH risk (proxy returns 400)
 
 # Layer weights — tune the influence of each layer
 weights:
@@ -261,9 +268,9 @@ from rampart.models import RiskReport, RiskLevel
 **Risk level mapping** (with default thresholds):
 | score | risk_level | Suggested action |
 |-------|-----------|-----------------|
-| 0.00 – 0.39 | `low` | Pass through |
-| 0.40 – 0.69 | `medium` | Log + warn; optionally ask user to rephrase |
-| 0.70 – 1.00 | `high` | Block (if using proxy); alert; audit |
+| 0.00 – 0.44 | `low` | Pass through |
+| 0.45 – 0.74 | `medium` | Log + warn; optionally ask user to rephrase |
+| 0.75 – 1.00 | `high` | Block (if using proxy); alert; audit |
 
 These are *suggestions* — you set the thresholds.
 
@@ -433,8 +440,10 @@ result = o.scan(model_response)
 | `RAMPART_CONFIG_PATH` | Path to config YAML | `./config.yaml` |
 | `RAMPART_UPSTREAM_API_KEY` | Upstream LLM API key | (empty) |
 | `OPENAI_API_KEY` | Fallback upstream key | (empty) |
-| `RAMPART_WARN_THRESHOLD` | Override warn threshold | `0.40` |
-| `RAMPART_BLOCK_THRESHOLD` | Override block threshold | `0.70` |
+| `RAMPART_WARN_THRESHOLD` | Override warn threshold | `0.45` |
+| `RAMPART_BLOCK_THRESHOLD` | Override block threshold | `0.75` |
+| `RAMPART_UPSTREAM_API_BASE` | Upstream OpenAI-compatible base URL | `https://api.openai.com/v1` |
+| `RAMPART_UPSTREAM_TIMEOUT` | Upstream HTTP timeout (seconds) | `120.0` |
 | `RAMPART_ENABLE_EMBEDDING` | Toggle embedding layer | `true` |
 | `RAMPART_AUDIT_LOG_PATH` | Audit log file path | (stderr only) |
 

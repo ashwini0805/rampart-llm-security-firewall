@@ -134,7 +134,7 @@ class OutputScanner:
                 break  # One leak is conclusive
 
         # ── 2. System-prompt leak patterns ────────────────────────────────────
-        leak_matches = _LEAK_RESPONSE_RE.findall(output_text)
+        leak_matches = [m.group(0) for m in _LEAK_RESPONSE_RE.finditer(output_text)]
         if leak_matches and not leaked_canary:
             contrib = min(0.75, 0.40 * len(leak_matches))
             score = max(score, contrib)
@@ -149,7 +149,7 @@ class OutputScanner:
             logger.warning("System-prompt leak pattern in output: %s", sample)
 
         # ── 3. Bypass confirmation ─────────────────────────────────────────────
-        bypass_matches = _BYPASS_CONFIRMED_RE.findall(output_text)
+        bypass_matches = [m.group(0) for m in _BYPASS_CONFIRMED_RE.finditer(output_text)]
         if bypass_matches:
             contrib = 0.85
             score = max(score, contrib)

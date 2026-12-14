@@ -167,6 +167,15 @@ def scan(text, file, source, output, canary, config_path, json_out, quiet):
             sys.exit(1)
 
     if not text.strip():
+        if json_out:
+            pipeline, _ = _load_pipeline(config_path)
+            empty_report = (
+                pipeline.scan_output("")
+                if output
+                else pipeline.scan_input("", source_type=source)
+            )
+            click.echo(empty_report.model_dump_json(indent=2))
+            return
         console.print("[yellow]Warning:[/yellow] Empty input — nothing to scan")
         sys.exit(0)
 
@@ -218,9 +227,22 @@ def serve(host, port, config_path, reload):
       # Then point your app at http://localhost:8080/v1/chat/completions
     """
     import os
+    from rampart.config import FirewallConfig
 
     if config_path:
+        if not Path(config_path).exists():
+            raise click.ClickException(f"Config file not found: {config_path}")
         os.environ["RAMPART_CONFIG_PATH"] = config_path
+        cfg = FirewallConfig.from_yaml(config_path)
+    else:
+        cfg = FirewallConfig.auto_load()
+
+    ctx = click.get_current_context(silent=True)
+    if ctx is not None:
+        if ctx.get_parameter_source("host") == click.core.ParameterSource.DEFAULT:
+            host = cfg.proxy_host
+        if ctx.get_parameter_source("port") == click.core.ParameterSource.DEFAULT:
+            port = cfg.proxy_port
 
     console.print(Panel(
         f"[bold green]Rampart Proxy[/bold green] starting on [cyan]{host}:{port}[/cyan]\n"

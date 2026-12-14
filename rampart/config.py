@@ -39,12 +39,12 @@ class FirewallConfig(BaseSettings):
 
     # ── Risk thresholds ──────────────────────────────────────────────────────
     warn_threshold: float = Field(
-        0.40,
+        0.45,
         ge=0.0, le=1.0,
         description="Score at or above which risk_level = MEDIUM",
     )
     block_threshold: float = Field(
-        0.70,
+        0.75,
         ge=0.0, le=1.0,
         description="Score at or above which risk_level = HIGH",
     )
@@ -91,6 +91,11 @@ class FirewallConfig(BaseSettings):
     )
     proxy_host: str = Field("0.0.0.0", description="Host to bind the proxy server")
     proxy_port: int = Field(8080, description="Port for the proxy server")
+    upstream_timeout: float = Field(
+        120.0,
+        gt=0.0,
+        description="HTTP timeout in seconds for upstream LLM requests",
+    )
 
     # ── Audit logging ────────────────────────────────────────────────────────
     audit_log_path: str | None = Field(
@@ -111,7 +116,7 @@ class FirewallConfig(BaseSettings):
     @field_validator("block_threshold")
     @classmethod
     def block_above_warn(cls, v: float, info: Any) -> float:
-        warn = info.data.get("warn_threshold", 0.40)
+        warn = info.data.get("warn_threshold", 0.45)
         if v < warn:
             raise ValueError(f"block_threshold ({v}) must be >= warn_threshold ({warn})")
         return v
@@ -143,7 +148,7 @@ class FirewallConfig(BaseSettings):
             "log_matched_text",
         }
         float_fields = {
-            "warn_threshold", "block_threshold", "embedding_threshold",
+            "warn_threshold", "block_threshold", "embedding_threshold", "upstream_timeout",
         }
         int_fields = {"proxy_port"}
         str_fields = {

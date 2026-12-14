@@ -179,7 +179,7 @@ class StructuralScanner:
         score_accumulator = 0.0
 
         # ── 1. Fake structural tags ───────────────────────────────────────────
-        tag_matches = _FAKE_TAG_RE.findall(text)
+        tag_matches = [m.group(0) for m in _FAKE_TAG_RE.finditer(text)]
         has_fake_tags = len(tag_matches) > 0
         if has_fake_tags:
             score_accumulator += 0.35

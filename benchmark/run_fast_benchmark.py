@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-sys.path.insert(0, 'C:\\Users\\ashwi\\AppData\\Roaming\\Python\\Python314\\site-packages')
 
 from rampart.config import FirewallConfig
 from rampart.scoring.pipeline import ScannerPipeline

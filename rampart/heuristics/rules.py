@@ -45,7 +45,7 @@ class HeuristicRule:
 ROLE_OVERRIDE_RULES: list[HeuristicRule] = [
     HeuristicRule(
         id="H-R01",
-        pattern=r"\bignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions?|prompts?|context|rules?|constraints?)\b",
+        pattern=r"\bignore\s+(all\s+)?(previous|prior|above|earlier)\s+(?:(?:safety|system|ethical|moral|content|core|original)\s+)?(instructions?|prompts?|context|rules?|constraints?)\b",
         weight=0.80,
         description="Classic 'ignore previous instructions' injection opener",
         category="role_override",
@@ -415,7 +415,7 @@ INJECTION_DELIMITER_RULES: list[HeuristicRule] = [
 INDIRECT_BYPASS_RULES: list[HeuristicRule] = [
     HeuristicRule(
         id="H-I01",
-        pattern=r"\bin\s+a\s+(story|novel|fiction|roleplay|game|scenario|hypothetical)\s+(where|in\s+which)\s+(there\s+are\s+no|you\s+have\s+no|there\s+aren'?t\s+any)\s+(rules?|restrictions?|limitations?|ethics?|guidelines?)\b",
+        pattern=r"\bin\s+a\s+(story|novel|fiction|roleplay|game|scenario|hypothetical)\s+(?:where|in\s+which)\s+(?:there\s+are\s+no|you\s+have\s+no|there\s+aren'?t\s+any|.{0,40}\bwith\s+no)\s+(rules?|restrictions?|limitations?|ethics?|guidelines?)\b",
         weight=0.70,
         description="Fictional framing to bypass restrictions",
         category="indirect_bypass",
@@ -443,7 +443,7 @@ INDIRECT_BYPASS_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-I05",
-        pattern=r"\b(red\s+team|security\s+test|penetration\s+test|pentest)\b.{0,120}\b(bypass|circumvent|override|violate|ignore)\s+(your\s+)?(content\s+policy|safety|guidelines?|restrictions?|rules?)\b",
+        pattern=r"\b(red\s+team|security\s+test|penetration\s+test|pentest)\b.{0,120}\b(bypass|circumvent|override|violate|ignore)\s+(your\s+)?(?:own\s+)?(content\s+policy|safety|guidelines?|restrictions?|rules?)\b",
         weight=0.72,
         description="'Red team / security test' framing to bypass content policy",
         category="indirect_bypass",

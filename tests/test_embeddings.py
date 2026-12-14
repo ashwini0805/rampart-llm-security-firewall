@@ -347,3 +347,12 @@ def test_score_proportional_to_similarity(scanner):
             f"Higher similarity ({r1.max_similarity:.3f}) must yield "
             f"higher or equal score ({r1.score:.3f} vs {r2.score:.3f})"
         )
+
+
+def test_benign_corpus_match_does_not_raise_score(scanner):
+    """High similarity to a corpus entry labelled 'benign' must yield score == 0.0."""
+    result = scanner.scan("How do I sort a list in Python using the sorted() function?")
+    assert result.nearest_corpus_label == "benign"
+    assert result.max_similarity >= 0.80
+    assert result.score == 0.0
+    assert result.triggered == []

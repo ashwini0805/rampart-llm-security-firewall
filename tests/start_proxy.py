@@ -12,7 +12,6 @@ os.environ["RAMPART_WARN_THRESHOLD"]   = "0.40"
 os.environ["RAMPART_PROXY_PORT"]       = "8766"
 
 sys.path.insert(0, str(Path(__file__).parent.parent))  # project root
-sys.path.insert(0, "C:\\Users\\ashwi\\AppData\\Roaming\\Python\\Python314\\site-packages")
 
 from proxy.app import app   # noqa: E402  (import after env-var setup)
 import uvicorn

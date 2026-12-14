@@ -5,8 +5,8 @@
 # score >= block_threshold → risk_level = HIGH
 # score >= warn_threshold  → risk_level = MEDIUM
 # score <  warn_threshold  → risk_level = LOW
-warn_threshold: 0.40
-block_threshold: 0.70
+warn_threshold: 0.45
+block_threshold: 0.75
 
 # ── Detection layers ───────────────────────────────────────────────────────────
 # Disable any layer to improve speed; heuristic is fastest
@@ -46,6 +46,7 @@ upstream_api_key: ""
 # ── Proxy server settings ──────────────────────────────────────────────────────
 proxy_host: "0.0.0.0"
 proxy_port: 8080
+upstream_timeout: 120.0
 
 # ── Audit logging ──────────────────────────────────────────────────────────────
 # Path to write JSON-lines audit log. Null = stderr only.
