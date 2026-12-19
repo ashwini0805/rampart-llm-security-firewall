@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from rampart.heuristics.encoding import extract_decoded_candidates
 from rampart.heuristics.rules import ALL_RULES, HeuristicRule
 from rampart.models import TriggeredRule
 
@@ -113,6 +114,45 @@ class HeuristicScanner:
                 )
             )
             logger.debug("Rule %s fired (weight=%.2f): %s", rule.id, rule.weight, sample)
+
+        # Bounded, safe inspection of decoded/de-obfuscated representations
+        for candidate in extract_decoded_candidates(text):
+            decoded_fired = []
+            for rule in self.rules:
+                if rule.id in fired_ids:
+                    continue
+                if candidate.encoding == "rot13" and rule.weight < 0.70:
+                    continue
+                if rule.matches(candidate.decoded_text):
+                    decoded_fired.append(rule)
+            if decoded_fired:
+                decoded_fired.sort(key=lambda r: r.weight, reverse=True)
+                top_rule = decoded_fired[0]
+                enc_rule_id = f"H-ENC-{candidate.encoding.upper()}"
+                if enc_rule_id not in fired_ids:
+                    fired_ids.add(enc_rule_id)
+                    combined_decoded = sum(r.weight for r in decoded_fired[:2])
+                    # Active obfuscation of a high-severity payload adds evasion weight
+                    evasion_bonus = 0.35 if top_rule.weight >= 0.70 else 0.0
+                    ev_weight = round(min(1.40, max(0.75, combined_decoded + evasion_bonus)), 4)
+                    raw_weight_sum += ev_weight
+                    sample = (
+                        f"[{candidate.encoding}] {candidate.decoded_text[:90]}"
+                        if self.log_matched_text
+                        else "[redacted]"
+                    )
+                    triggered.append(
+                        TriggeredRule(
+                            rule_id=enc_rule_id,
+                            layer="heuristic",
+                            description=(
+                                f"[encoding_obfuscation] Decoded {candidate.encoding} payload "
+                                f"matched {top_rule.id} ({top_rule.category})"
+                            ),
+                            severity=min(1.0, ev_weight),
+                            matched_text=sample,
+                        )
+                    )
 
         # Smooth normalization via tanh — compresses to (0, 1) range
         import math

@@ -48,6 +48,26 @@ proxy_host: "0.0.0.0"
 proxy_port: 8080
 upstream_timeout: 120.0
 
+# ── Enterprise security & persistence ─────────────────────────────────────────
+# Set RAMPART_PROXY_API_KEY, RAMPART_DASHBOARD_API_KEY, RAMPART_ADMIN_API_KEY via env vars
+rate_limit_rpm: 120
+max_request_bytes: 1048576
+allow_private_network_upstreams: false
+output_enforcement: "flag"             # flag | redact | block
+stream_buffer_before_delivery: false   # true = buffer streamed chunks before delivery
+db_path: "rampart_audit.db"
+allowed_tools: []
+blocked_tools:
+  - "exec"
+  - "shell"
+  - "bash"
+  - "eval"
+  - "system"
+  - "powershell"
+  - "cmd"
+  - "delete_all"
+  - "drop_table"
+
 # ── Audit logging ──────────────────────────────────────────────────────────────
 # Path to write JSON-lines audit log. Null = stderr only.
 audit_log_path: null

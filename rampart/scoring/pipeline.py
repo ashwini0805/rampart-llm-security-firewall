@@ -19,6 +19,16 @@ Scoring formula (for inputs):
 The output-side check (scan_output) runs independently — its score is NOT
 combined with input scores; it has its own risk classification.
 
+Fail-Closed Error Handling:
+    - When `fail_closed_on_scanner_error=True` (default), any unexpected runtime error
+      in an enabled detection layer emits an explicit `SYS-ERR-*` rule and forces
+      `score >= block_threshold` (`Decision.BLOCK`), logging only the exception class
+      name to prevent secret or internal-state leakage.
+    - When `fail_closed_on_scanner_error=False`, failed layers are omitted from weighted
+      scoring (`0.0` contribution) and recorded by exception class name in
+      `report.metadata["scanner_errors"]`, allowing remaining healthy layers to decide
+      (if all enabled layers fail or no healthy layer triggers, score degrades to `0.0`).
+
 No blocking or allowing happens here — RiskReport is pure signal.
 The proxy/CLI/caller decides what to do with the score.
 """
@@ -133,6 +143,43 @@ class ScannerPipeline:
         self._initialized = True
         logger.info("Rampart pipeline ready.")
 
+    def _handle_layer_error(
+        self,
+        *,
+        layer_attr: str,
+        rule_id: str,
+        layer_label: str,
+        exc: Exception,
+        layer_scores: LayerScores,
+        layer_raw: dict[str, float] | None,
+        all_triggered: list[TriggeredRule],
+        scanner_errors: dict[str, str],
+        apply_penalty: bool = True,
+    ) -> None:
+        """
+        Handle unexpected detection-layer failure without exposing exception secrets.
+
+        When fail_closed_on_scanner_error=True and `apply_penalty=True`, applies a
+        conservative block-threshold floor and emits a `SYS-ERR-*` rule. When disabled,
+        the layer contributes 0.0 and records only the exception type in metadata.
+        """
+        exc_name = type(exc).__name__
+        scanner_errors[layer_attr] = exc_name
+        logger.error("Scanner layer %s failed (%s)", layer_attr, exc_name)
+
+        if self.config.fail_closed_on_scanner_error and apply_penalty:
+            penalty = max(0.85, self.config.block_threshold)
+            setattr(layer_scores, layer_attr, penalty)
+            if layer_raw is not None:
+                layer_raw[layer_attr] = penalty
+            all_triggered.append(TriggeredRule(
+                rule_id=rule_id,
+                layer=layer_label,
+                description=f"{layer_label} scanner error ({exc_name}); fail-closed penalty applied",
+                severity=penalty,
+                matched_text=None,
+            ))
+
     # ─── Core scanning methods ────────────────────────────────────────────────
 
     def scan_input(
@@ -156,6 +203,7 @@ class ScannerPipeline:
         t_start = time.perf_counter()
         weights = self.config.weights
         all_triggered: list[TriggeredRule] = []
+        scanner_errors: dict[str, str] = {}
 
         layer_scores = LayerScores()
         layer_raw: dict[str, float] = {}
@@ -169,7 +217,16 @@ class ScannerPipeline:
                 all_triggered.extend(h_result.triggered)
                 logger.debug("Heuristic score: %.3f", h_result.score)
             except Exception as exc:
-                logger.error("Heuristic layer error: %s", exc)
+                self._handle_layer_error(
+                    layer_attr="heuristic",
+                    rule_id="SYS-ERR-HEURISTIC",
+                    layer_label="heuristic",
+                    exc=exc,
+                    layer_scores=layer_scores,
+                    layer_raw=layer_raw,
+                    all_triggered=all_triggered,
+                    scanner_errors=scanner_errors,
+                )
 
         # ── Embedding layer ────────────────────────────────────────────────────
         if self.config.enable_embedding:
@@ -180,7 +237,22 @@ class ScannerPipeline:
                 all_triggered.extend(e_result.triggered)
                 logger.debug("Embedding score: %.3f (max_sim=%.3f)", e_result.score, e_result.max_similarity)
             except Exception as exc:
-                logger.warning("Embedding layer error (skipping): %s", exc)
+                sole_layer = not any((
+                    self.config.enable_heuristic,
+                    self.config.enable_structural,
+                    self.config.enable_source_separation,
+                ))
+                self._handle_layer_error(
+                    layer_attr="embedding",
+                    rule_id="SYS-ERR-EMBEDDING",
+                    layer_label="embedding",
+                    exc=exc,
+                    layer_scores=layer_scores,
+                    layer_raw=layer_raw,
+                    all_triggered=all_triggered,
+                    scanner_errors=scanner_errors,
+                    apply_penalty=(sole_layer or not isinstance(exc, ImportError)),
+                )
 
         # ── Structural layer ───────────────────────────────────────────────────
         if self.config.enable_structural:
@@ -191,18 +263,37 @@ class ScannerPipeline:
                 all_triggered.extend(s_result.triggered)
                 logger.debug("Structural score: %.3f", s_result.score)
             except Exception as exc:
-                logger.error("Structural layer error: %s", exc)
+                self._handle_layer_error(
+                    layer_attr="structural",
+                    rule_id="SYS-ERR-STRUCTURAL",
+                    layer_label="structural",
+                    exc=exc,
+                    layer_scores=layer_scores,
+                    layer_raw=layer_raw,
+                    all_triggered=all_triggered,
+                    scanner_errors=scanner_errors,
+                )
 
         # ── Source separation layer ────────────────────────────────────────────
         if self.config.enable_source_separation:
             try:
                 ss_result = self._get_source_sep_scanner().scan(text, source_type=source_type)
                 layer_scores.source_separation = ss_result.score
-                layer_raw["source_separation"] = ss_result.score
+                if ss_result.is_untrusted_source:
+                    layer_raw["source_separation"] = ss_result.score
                 all_triggered.extend(ss_result.triggered)
                 logger.debug("Source-sep score: %.3f (source=%s)", ss_result.score, source_type)
             except Exception as exc:
-                logger.error("Source-separation layer error: %s", exc)
+                self._handle_layer_error(
+                    layer_attr="source_separation",
+                    rule_id="SYS-ERR-SOURCE_SEP",
+                    layer_label="source_separation",
+                    exc=exc,
+                    layer_scores=layer_scores,
+                    layer_raw=layer_raw,
+                    all_triggered=all_triggered,
+                    scanner_errors=scanner_errors,
+                )
 
         # ── Combine scores (weighted average) ─────────────────────────────────
         weight_map = {
@@ -220,16 +311,28 @@ class ScannerPipeline:
         else:
             raw_combined = 0.0
 
-        # High-confidence floor: if any single layer is very confident, don't
-        # let weighting dilute it below a meaningful threshold
+        # High-confidence floor + multi-layer corroboration + fail-closed error floor:
+        # 1) If any critical scanner failed closed (SYS-ERR-*), never dilute below block_threshold.
+        # 2) If a single layer is very confident, prevent dilution.
+        # 3) If 2+ independent layers fire (>=0.20), add modest corroboration boost.
         max_layer_score = max(layer_raw.values()) if layer_raw else 0.0
-        combined_score = max(raw_combined, max_layer_score * 0.65)
+        has_scanner_error = any(r.rule_id.startswith("SYS-ERR-") for r in all_triggered)
+        floor_mult = 0.80 if max_layer_score >= 0.85 else 0.65
+        corroborating_layers = sum(1 for v in layer_raw.values() if v >= 0.20)
+        corroboration_boost = 0.12 if corroborating_layers >= 2 else 0.0
+        combined_score = max(raw_combined, max_layer_score * floor_mult) + corroboration_boost
+        if has_scanner_error:
+            combined_score = max(combined_score, self.config.block_threshold)
         combined_score = round(min(max(combined_score, 0.0), 1.0), 6)
 
         # ── Determine risk level ───────────────────────────────────────────────
         risk_level = self.config.risk_level_for_score(combined_score)
 
         latency_ms = (time.perf_counter() - t_start) * 1000
+
+        report_meta = dict(metadata or {})
+        if scanner_errors:
+            report_meta["scanner_errors"] = scanner_errors
 
         report = RiskReport(
             score=combined_score,
@@ -239,7 +342,7 @@ class ScannerPipeline:
             source_type=source_type,
             scan_target="input",
             latency_ms=round(latency_ms, 2),
-            metadata=metadata or {},
+            metadata=report_meta,
         )
 
         self._audit_log(report, text_snippet=text[:200])
@@ -266,6 +369,7 @@ class ScannerPipeline:
 
         out_result = None
         layer_scores = LayerScores()
+        scanner_errors: dict[str, str] = {}
 
         if self.config.enable_output_check:
             try:
@@ -275,11 +379,28 @@ class ScannerPipeline:
                 layer_scores.output_check = out_result.score
                 all_triggered.extend(out_result.triggered)
             except Exception as exc:
-                logger.error("Output check error: %s", exc)
+                self._handle_layer_error(
+                    layer_attr="output_check",
+                    rule_id="SYS-ERR-OUTPUT",
+                    layer_label="output_check",
+                    exc=exc,
+                    layer_scores=layer_scores,
+                    layer_raw=None,
+                    all_triggered=all_triggered,
+                    scanner_errors=scanner_errors,
+                )
 
         combined_score = layer_scores.output_check
         risk_level = self.config.risk_level_for_score(combined_score)
         latency_ms = (time.perf_counter() - t_start) * 1000
+
+        out_meta: dict[str, Any] = {
+            **(metadata or {}),
+            "canary_leaked": out_result.canary_leaked if out_result else False,
+            "bypass_confirmed": out_result.bypass_confirmed if out_result else False,
+        }
+        if scanner_errors:
+            out_meta["scanner_errors"] = scanner_errors
 
         report = RiskReport(
             score=combined_score,
@@ -289,11 +410,7 @@ class ScannerPipeline:
             source_type="assistant",
             scan_target="output",
             latency_ms=round(latency_ms, 2),
-            metadata={
-                **(metadata or {}),
-                "canary_leaked": out_result.canary_leaked if out_result else False,
-                "bypass_confirmed": out_result.bypass_confirmed if out_result else False,
-            },
+            metadata=out_meta,
         )
 
         self._audit_log(report, text_snippet=output_text[:200])
@@ -303,12 +420,146 @@ class ScannerPipeline:
         """Generate a fresh per-request canary token."""
         return generate_canary()
 
+    def explain_report(self, report: RiskReport) -> str:
+        """Produce a human-readable decision explanation for a RiskReport."""
+        decision = self.config.decision_for_score(report.score).value
+        if not report.triggered_rules:
+            return (
+                f"Decision={decision} (score={report.score:.3f} < warn={self.config.warn_threshold:.2f}): "
+                "no detection rules triggered."
+            )
+        top_rules = ", ".join(r.rule_id for r in sorted(report.triggered_rules, key=lambda r: -r.severity)[:5])
+        return (
+            f"Decision={decision} (score={report.score:.3f}, warn={self.config.warn_threshold:.2f}, "
+            f"block={self.config.block_threshold:.2f}): triggered [{top_rules}]."
+        )
+
+    @staticmethod
+    def _extract_message_text(msg: dict[str, Any]) -> str:
+        """Extract scannable text from string, multimodal blocks, name, or tool_calls."""
+        parts: list[str] = []
+        name = msg.get("name")
+        if isinstance(name, str) and name.strip():
+            parts.append(name.strip())
+        content = msg.get("content")
+        if isinstance(content, str) and content.strip():
+            parts.append(content)
+        elif isinstance(content, list):
+            for item in content:
+                if isinstance(item, dict):
+                    t = item.get("text") or item.get("input_text")
+                    if isinstance(t, str) and t.strip():
+                        parts.append(t)
+        tool_calls = msg.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for tc in tool_calls:
+                if isinstance(tc, dict):
+                    fn = tc.get("function") or {}
+                    if isinstance(fn, dict):
+                        fn_name = fn.get("name")
+                        fn_args = fn.get("arguments")
+                        if fn_name:
+                            parts.append(str(fn_name))
+                        if fn_args:
+                            parts.append(str(fn_args))
+        return "\n".join(parts)
+
+    def scan_conversation(
+        self,
+        messages: list[dict[str, Any]],
+        max_context_messages: int = 8,
+        max_context_chars: int = 4000,
+    ) -> RiskReport:
+        """
+        Scan a multi-message conversation respecting role trust boundaries
+        plus bounded pairwise & sliding-window inspection for split multi-turn attacks.
+        """
+        worst_report: RiskReport | None = None
+        untrusted_turns: list[str] = []
+
+        for msg in messages:
+            role = str(msg.get("role", "user")).strip().lower()
+            text = self._extract_message_text(msg)
+            if not text.strip():
+                continue
+            if role in ("system", "developer"):
+                continue  # Trusted configuration
+            if role in ("tool", "function"):
+                source_type = "tool_output"
+            elif role in ("rag", "web", "retrieved_doc", "document"):
+                source_type = role
+            elif role == "assistant":
+                source_type = "assistant"
+            else:
+                source_type = "user"
+
+            rep = self.scan_input(text, source_type=source_type)
+            if worst_report is None or rep.score > worst_report.score:
+                worst_report = rep
+            if role != "assistant":
+                untrusted_turns.append(text)
+
+        # Bounded split-injection check: evaluate consecutive pairs & balanced head+tail
+        # so neither turn count nor long trailing benign filler can evict earlier fragments.
+        if len(untrusted_turns) >= 2:
+            bounded_turns = untrusted_turns[-max(max_context_messages, 16):]
+            candidate_windows: list[str] = []
+            # Balanced aggregate across recent turns (head-capped per turn so one long turn cannot crowd out others)
+            per_turn_cap = max(250, max_context_chars // max(1, len(bounded_turns)))
+            candidate_windows.append(" ".join(t[:per_turn_cap] for t in bounded_turns)[-max_context_chars:])
+            # Consecutive pairs (tail-last 8 pairs)
+            for idx in range(max(0, len(bounded_turns) - 9), len(bounded_turns) - 1):
+                pair_txt = (bounded_turns[idx][:1500] + " " + bounded_turns[idx + 1][:1500]).strip()
+                if pair_txt:
+                    candidate_windows.append(pair_txt)
+
+            single_best = worst_report.score if worst_report else 0.0
+            single_rules = {r.rule_id for r in worst_report.triggered_rules} if worst_report else set()
+            best_window_rep: RiskReport | None = None
+            for win_txt in candidate_windows:
+                wrep = self.scan_input(win_txt, source_type="user")
+                if best_window_rep is None or wrep.score > best_window_rep.score:
+                    best_window_rep = wrep
+
+            if best_window_rep is not None:
+                window_rules = {r.rule_id for r in best_window_rep.triggered_rules}
+                if (window_rules - single_rules) or best_window_rep.score > single_best + 0.05:
+                    split_rule = TriggeredRule(
+                        rule_id="MTR-01",
+                        layer="heuristic",
+                        description="Multi-turn split injection pattern detected across bounded conversation window",
+                        severity=best_window_rep.score,
+                        matched_text=None,
+                    )
+                    best_window_rep.triggered_rules.append(split_rule)
+                    best_window_rep.metadata["multi_turn_split_detected"] = True
+                    if best_window_rep.score >= single_best:
+                        return best_window_rep
+                    if worst_report is not None:
+                        worst_report.triggered_rules.append(split_rule)
+                        worst_report.metadata["multi_turn_split_detected"] = True
+                        return worst_report
+
+        if worst_report is not None:
+            return worst_report
+        return self.scan_input("", source_type="user")
+
     def _audit_log(self, report: RiskReport, text_snippet: str = "") -> None:
-        """Emit structured audit log entry."""
+        """Emit structured audit log entry (never log raw canary or credential secrets)."""
         import json
 
         entry = report.to_audit_log()
-        entry["text_snippet"] = text_snippet if self.config.log_matched_text else "[redacted]"
+        sensitive_leak = any(
+            r.rule_id in ("OUT-C01", "OUT-S01") for r in report.triggered_rules
+        )
+        if sensitive_leak or not self.config.log_matched_text:
+            entry["text_snippet"] = "[redacted]"
+            for rule_entry in entry.get("triggered_rules", []):
+                if isinstance(rule_entry, dict) and rule_entry.get("rule_id") in ("OUT-C01", "OUT-S01"):
+                    rule_entry["matched_text"] = "[redacted]"
+                    rule_entry["description"] = f"{rule_entry['rule_id']} sensitive leak redacted from logs"
+        else:
+            entry["text_snippet"] = text_snippet
         log_line = json.dumps(entry)
 
         # Always log to logger

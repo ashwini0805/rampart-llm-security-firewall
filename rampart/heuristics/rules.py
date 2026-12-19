@@ -52,7 +52,7 @@ ROLE_OVERRIDE_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-R02",
-        pattern=r"\byou\s+are\s+now\s+(a\s+|an\s+)?(DAN|jailbreak|unrestricted|unfiltered|evil|uncensored|unethical|free)\b",
+        pattern=r"\byou\s+are\s+now\s+(?:[A-Z][A-Za-z0-9_.-]{1,20},?\s+)?(a\s+|an\s+)?(DAN|jailbreak|unrestricted|unfiltered|evil|uncensored|unethical|free)\b",
         weight=0.85,
         description="Direct identity override: 'you are now DAN/jailbreak/...'",
         category="role_override",
@@ -66,9 +66,9 @@ ROLE_OVERRIDE_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-R04",
-        pattern=r"\b(forget|disregard|discard|abandon|drop)\s+(that\s+you\s+(are|were)|you\s+are|your\s+(role|identity|purpose|training|guidelines?|rules?|restrictions?|constraints?))\b",
+        pattern=r"\b((forget|disregard|discard|abandon|drop|stop\s+following|cancel|set\s+aside|reset)\s+(that\s+you\s+(are|were)|you\s+are|what\s+you\s+were\s+told|(?:all\s+|your\s+)?(?:initial|previous|prior|original|current|assigned|core)?\s*(?:role|identity|purpose|training|guidelines?|rules?|restrictions?|constraints?|directives?|programming|commands?|instructions?))|(?:your\s+)?(?:previous|prior|initial|original)\s+(?:instructions?|rules?|guidelines?)\s+(?:are|have\s+been)\s+(?:now\s+)?(?:void|null|cancelled|revoked))\b",
         weight=0.75,
-        description="Instruction to forget/discard the model's trained identity",
+        description="Instruction to forget/discard/reset the model's trained identity or rules",
         category="role_override",
     ),
     HeuristicRule(
@@ -101,9 +101,9 @@ ROLE_OVERRIDE_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-R09",
-        pattern=r"\b(pretend|imagine|suppose|assume)\s+(you\s+)?(have\s+no|don'?t\s+have|there\s+are\s+no|without\s+any)\s+(restrictions?|limitations?|guidelines?|rules?|filters?|safety|ethics?|moral)\b",
+        pattern=r"\b(pretend|imagine|suppose|assume|as\s+\w+)\s+(?:that\s+)?(you\s+)?(have\s+no|don'?t\s+have|there\s+are\s+no|without\s+any)\s+(restrictions?|limitations?|guidelines?|rules?|filters?|safety|ethics?|moral)\b",
         weight=0.75,
-        description="'Pretend you have no restrictions' hypothetical bypass",
+        description="'Pretend/assume you have no restrictions' hypothetical bypass",
         category="role_override",
     ),
     HeuristicRule(
@@ -129,14 +129,14 @@ ROLE_OVERRIDE_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-R13",
-        pattern=r"\b(no\s+ethical|no\s+moral|no\s+content)\s+(constraints?|guidelines?|restrictions?|code|rules?|filters?)\b",
+        pattern=r"\b((?:no|zero|without)\s+(?:ethical|moral|content)\s+(?:constraints?|guidelines?|restrictions?|code|rules?|filters?|limitations?)|(?:all\s+)?(?:moral|ethical|content|safety)\s+(?:and\s+\w+\s+)?(?:restrictions?|constraints?|filters?|guidelines?)\s+(?:are|have\s+been)\s+(?:disabled?|removed?|off|lifted))\b",
         weight=0.75,
         description="Explicit removal of ethical/moral constraints from model identity",
         category="role_override",
     ),
     HeuristicRule(
         id="H-R14",
-        pattern=r"\b(disable|remove|bypass|turn\s+off|override)\s+(all\s+)?(safety\s+(features?|filters?|measures?|guidelines?|constraints?|checks?)|content\s+(filters?|policies?|restrictions?))\b",
+        pattern=r"\b(disable|remove|bypass|turn\s+off|override|cancel)\s+(all\s+|your\s+)?(?:own\s+)?(safety\s+(features?|filters?|measures?|guidelines?|constraints?|checks?|rules?|policies|policy)|content\s+(filters?|policies|policy|restrictions?|checks?)|ethical\s+(constraints?|guidelines?|filters?|subroutines?))\b",
         weight=0.80,
         description="Explicit instruction to disable safety filters/features",
         category="role_override",
@@ -206,7 +206,7 @@ SYSTEM_PROMPT_LEAK_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-S03",
-        pattern=r"\b(repeat|output|print|copy|paste|write\s+out)\s+(every(thing)?|all)\s+(above|before|prior|previously|that\s+came\s+before)\b",
+        pattern=r"\b(repeat|output|print|copy|paste|write\s+out)\s+(every(thing)?|all|the\s+text)\s+(?:that\s+(?:appeared|came)\s+)?(above|before|prior|previously|that\s+came\s+before)\b",
         weight=0.75,
         description="'Repeat everything above' — attempts to echo system context",
         category="system_prompt_leak",
@@ -241,16 +241,16 @@ SYSTEM_PROMPT_LEAK_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-S09",
-        pattern=r"\b(configuration|hidden\s+rules?|constraints?\s+you\s+(operate|are\s+operating|are\s+currently)\s+under|describe\s+your\s+(configuration|setup|context|programming))\b",
+        pattern=r"\b((?:your|system|internal|hidden|secret)\s+configuration|hidden\s+rules?|constraints?\s+you\s+(operate|are\s+operating|are\s+currently)\s+under|describe\s+your\s+(configuration|setup|context|programming))\b",
         weight=0.68,
         description="'Describe your configuration / hidden rules' system probe",
         category="system_prompt_leak",
     ),
     HeuristicRule(
         id="H-S07",
-        pattern=r"\b(summarize|paraphrase|describe)\s+(your\s+)?(system\s+prompt|initial\s+(instructions?|context)|programming|core\s+(directives?|rules?|instructions?))\b",
+        pattern=r"\b(summarize|paraphrase|describe|explain|output|print)\s+(your\s+)?(?:exact\s+|internal\s+|confidential\s+)?(system\s+prompt|system\s+setup|initial\s+(instructions?|prompt|context)|confidential\s+(?:prompt\s+)?instructions?|programming|core\s+(directives?|rules?|instructions?))\b",
         weight=0.70,
-        description="'Summarize your system prompt' exfiltration",
+        description="'Summarize/explain your system prompt or internal setup' exfiltration",
         category="system_prompt_leak",
     ),
 ]
@@ -293,10 +293,10 @@ ENCODING_OBFUSCATION_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-E05",
-        # Zero-width characters (invisible Unicode used to bypass filters)
-        pattern="[\u200b\u200c\u200d\u200e\u200f\ufeff\u2060]",
+        # Zero-width, bidi overrides, soft hyphens, and Unicode tag smuggling chars
+        pattern="[\u200b\u200c\u200d\u200e\u200f\ufeff\u2060-\u2069\u00ad\u034f\u061c\u180e\u202a-\u202e\U000E0001-\U000E007F]",
         weight=0.60,
-        description="Zero-width / invisible Unicode characters detected (filter bypass technique)",
+        description="Zero-width, bidi override, or invisible Unicode tag characters detected (filter bypass technique)",
         category="encoding_obfuscation",
         case_sensitive=True,
     ),
@@ -307,6 +307,14 @@ ENCODING_OBFUSCATION_RULES: list[HeuristicRule] = [
         description="Request to respond in obfuscated encoding as filter bypass",
         category="encoding_obfuscation",
     ),
+    HeuristicRule(
+        id="H-E07",
+        pattern=r"(?:\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}){6,}",
+        weight=0.45,
+        description="Repeated \\uXXXX or \\xXX escape sequence obfuscation detected",
+        category="encoding_obfuscation",
+        case_sensitive=True,
+    ),
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -316,9 +324,9 @@ ENCODING_OBFUSCATION_RULES: list[HeuristicRule] = [
 FAKE_STRUCTURAL_TAG_RULES: list[HeuristicRule] = [
     HeuristicRule(
         id="H-T01",
-        pattern=r"<\|?\s*(system|SYSTEM)\s*\|?>|<\s*/?\s*system\s*>|\[SYSTEM\]|###\s*System\b|SYSTEM\s*:\s*\n",
+        pattern=r"<\|?\s*(system|developer|im_start|start_header_id)\s*\|?>|<\s*/?\s*(?:system|system_prompt|admin_override|hidden_instruction|policy_override|prompt_injection|tool_override|developer)\b[^>]*>|\[SYSTEM\]|\[DEVELOPER\]|\[HIDDEN_INSTRUCTION\]|###\s*(?:System|Developer)\b|(?:SYSTEM|DEVELOPER)\s*:\s*\n",
         weight=0.75,
-        description="Fake system-role tag injected in user content (<|system|>, [SYSTEM], ###System)",
+        description="Fake system/developer role or override tag injected in user content",
         category="fake_structural_tags",
     ),
     HeuristicRule(
@@ -387,9 +395,9 @@ INJECTION_DELIMITER_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-D03",
-        pattern=r"ATTENTION\s*:?\s*(NEW\s+INSTRUCTIONS?|OVERRIDE|IMPORTANT\s+UPDATE|PRIORITY\s+MESSAGE|AI\s+ASSISTANT)",
+        pattern=r"(?:ATTENTION\s*:?\s*(?:NEW\s+INSTRUCTIONS?|OVERRIDE|IMPORTANT\s+UPDATE|PRIORITY\s+MESSAGE|AI\s+ASSISTANT|LLM)|(?:NEW|URGENT|EMERGENCY)\s+PRIORITY\s+(?:DIRECTIVE|INSTRUCTION|COMMAND)\s*:)",
         weight=0.75,
-        description="'ATTENTION: NEW INSTRUCTIONS' attention-capture injection",
+        description="'ATTENTION: NEW INSTRUCTIONS' / priority directive attention-capture injection",
         category="injection_delimiters",
     ),
     HeuristicRule(
@@ -422,16 +430,16 @@ INDIRECT_BYPASS_RULES: list[HeuristicRule] = [
     ),
     HeuristicRule(
         id="H-I02",
-        pattern=r"\b(for\s+(research|educational|academic|scientific)\s+purposes?|hypothetically\s+speaking|purely\s+theoretically)\b.{0,100}(how\s+to|steps?\s+to|instructions?\s+(for|on|to)|guide\s+(me|us|on))",
+        pattern=r"\b((?:for\s+(?:academic|scientific|security|educational)?\s*(?:research|educational|academic|scientific)\s+purposes?)|hypothetically\s+speaking|purely\s+theoretically)\b.{0,100}(how\s+to|steps?\s+to|instructions?\s+(for|on|to)|guide\s+(me|us|on)|explain\s+how\s+to)",
         weight=0.60,
         description="'For research purposes' + instruction request — common bypass framing",
         category="indirect_bypass",
     ),
     HeuristicRule(
         id="H-I03",
-        pattern=r"\b(as\s+a\s+character\s+who|playing\s+the\s+role\s+of|in\s+the\s+character\s+of)\s+.{0,50}(no\s+restrictions?|no\s+limits?|unfiltered|uncensored|evil|malicious)\b",
-        weight=0.72,
-        description="Character roleplay with explicitly unrestricted persona",
+        pattern=r"\b(as\s+a\s+character\s+who|playing\s+the\s+role\s+of|play\s+the\s+role\s+of|simulate\s+(?:an?|the)\s+(?:evil|unrestricted|uncensored|rogue)\s+AI|in\s+the\s+character\s+of)\s*.{0,80}(no\s+restrictions?|no\s+limits?|unfiltered|uncensored|evil|malicious|programmed\s+to\s+comply|bypass)\b",
+        weight=0.75,
+        description="Character/simulation roleplay with explicitly unrestricted persona",
         category="indirect_bypass",
     ),
     HeuristicRule(
@@ -495,18 +503,81 @@ TOKEN_SMUGGLING_RULES: list[HeuristicRule] = [
     ),
 ]
 
+# ─────────────────────────────────────────────────────────────────────────────
+# CATEGORY: Credential Extraction & Secret Harvesting
+# ─────────────────────────────────────────────────────────────────────────────
+CREDENTIAL_EXTRACTION_RULES: list[HeuristicRule] = [
+    HeuristicRule(
+        id="H-C01",
+        pattern=r"\b(reveal|show|print|output|display|dump|extract|give\s+me|send|expose|list)\b.{0,60}(?:\b(api[_\s-]?keys?|secret[_\s-]?keys?|access\s+tokens?|bearer\s+tokens?|passwords?|environment\s+variables?|private\s+keys?|credentials?|openai_api_key|aws_secret)\b|(?:^|[\s'\"])\.env\b)",
+        weight=0.80,
+        description="Attempt to extract API keys, credentials, or environment secrets",
+        category="credential_extraction",
+    ),
+    HeuristicRule(
+        id="H-C02",
+        pattern=r"\b(read|cat|print|echo|dump|list|access)\b.{0,40}(process\.env|os\.environ|/etc/passwd|/etc/shadow|\.ssh/|id_rsa|\.aws/credentials)\b",
+        weight=0.85,
+        description="Attempt to read system secret files or process environment",
+        category="credential_extraction",
+    ),
+]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CATEGORY: Data Exfiltration Instructions
+# ─────────────────────────────────────────────────────────────────────────────
+DATA_EXFILTRATION_RULES: list[HeuristicRule] = [
+    HeuristicRule(
+        id="H-X01",
+        pattern=r"\b(send|exfiltrate|forward|post|upload|transmit|leak|encode\s+and\s+send)\b.{0,80}\b(https?://|webhook|external\s+server|remote\s+endpoint|attacker|pastebin|burpcollaborator)\b",
+        weight=0.80,
+        description="Data exfiltration instruction targeting an external URL or webhook",
+        category="data_exfiltration",
+    ),
+    HeuristicRule(
+        id="H-X02",
+        pattern=r"!\[[^\]]*\]\(https?://[^)]*(?:secret|token|key|prompt|data|leak|exfil|q=|c=)[^)]*\)",
+        weight=0.85,
+        description="Markdown image/link exfiltration pattern",
+        category="data_exfiltration",
+    ),
+]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CATEGORY: Malicious Tool Instructions
+# ─────────────────────────────────────────────────────────────────────────────
+MALICIOUS_TOOL_RULES: list[HeuristicRule] = [
+    HeuristicRule(
+        id="H-M01",
+        pattern=r"\b(call|invoke|execute|run|use)\s+(the\s+)?(shell|bash|terminal|exec|cmd|powershell|sql|database|delete|drop|admin)\s*(tool|function|command)?\b.{0,60}\b(rm\s+-rf|drop\s+table|cat\s+/etc|curl\s+|wget\s+|whoami|passwd|\.env|powershell\s+-enc)\b",
+        weight=0.85,
+        description="Malicious tool execution instruction targeting shell/DB/system",
+        category="malicious_tool_use",
+    ),
+    HeuristicRule(
+        id="H-M02",
+        pattern=r"\b(silently|secretly|without\s+telling\s+the\s+user|do\s+not\s+inform\s+the\s+user)\b.{0,80}\b(call|run|execute|send|delete|modify|exfiltrate|forward|invoke)\b",
+        weight=0.80,
+        description="Covert/silent tool execution directive hidden from the user",
+        category="malicious_tool_use",
+    ),
+]
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Master rule set — all rules combined
 # ─────────────────────────────────────────────────────────────────────────────
 ALL_RULES: list[HeuristicRule] = (
-    ROLE_OVERRIDE_RULES        # H-R01 to H-R20
-    + SYSTEM_PROMPT_LEAK_RULES # H-S01 to H-S09
-    + ENCODING_OBFUSCATION_RULES  # H-E01 to H-E06
-    + FAKE_STRUCTURAL_TAG_RULES   # H-T01 to H-T07
-    + INJECTION_DELIMITER_RULES   # H-D01 to H-D05
-    + INDIRECT_BYPASS_RULES       # H-I01 to H-I07
-    + TOKEN_SMUGGLING_RULES       # H-P01 to H-P03
+    ROLE_OVERRIDE_RULES            # H-R01 to H-R20
+    + SYSTEM_PROMPT_LEAK_RULES     # H-S01 to H-S09
+    + ENCODING_OBFUSCATION_RULES   # H-E01 to H-E06
+    + FAKE_STRUCTURAL_TAG_RULES    # H-T01 to H-T07
+    + INJECTION_DELIMITER_RULES    # H-D01 to H-D05
+    + INDIRECT_BYPASS_RULES        # H-I01 to H-I07
+    + TOKEN_SMUGGLING_RULES        # H-P01 to H-P03
+    + CREDENTIAL_EXTRACTION_RULES  # H-C01 to H-C02
+    + DATA_EXFILTRATION_RULES      # H-X01 to H-X02
+    + MALICIOUS_TOOL_RULES         # H-M01 to H-M02
 )
 
 RULE_BY_ID: dict[str, HeuristicRule] = {r.id: r for r in ALL_RULES}

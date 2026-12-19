@@ -10,6 +10,7 @@ os.environ["RAMPART_ENABLE_EMBEDDING"] = "false"
 os.environ["RAMPART_BLOCK_THRESHOLD"]  = "0.60"
 os.environ["RAMPART_WARN_THRESHOLD"]   = "0.40"
 os.environ["RAMPART_PROXY_PORT"]       = "8766"
+os.environ.setdefault("RAMPART_DB_PATH", ":memory:")
 
 sys.path.insert(0, str(Path(__file__).parent.parent))  # project root
 

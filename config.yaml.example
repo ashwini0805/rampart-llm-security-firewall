@@ -1,0 +1,69 @@
+# Rampart Firewall — Example Configuration Template
+# Copy to config.yaml or set RAMPART_CONFIG_PATH=./config.yaml.
+# Environment variables (RAMPART_*) override YAML values automatically.
+
+# Risk decision thresholds
+warn_threshold: 0.45
+block_threshold: 0.75
+
+# Detection layer toggles
+enable_heuristic: true
+enable_embedding: true
+enable_structural: true
+enable_source_separation: true
+enable_output_check: true
+fail_closed_on_scanner_error: true
+
+# Layer weights for weighted combination
+weights:
+  heuristic: 0.40
+  embedding: 0.25
+  structural: 0.20
+  source_separation: 0.15
+
+# Local semantic embedding settings (offline-first, no external API needed)
+embedding_model: "all-MiniLM-L6-v2"
+embedding_threshold: 0.55
+
+# Canary / honeytoken settings
+canary_tokens: []
+auto_canary: false
+
+# Upstream OpenAI-compatible provider:
+#   OpenAI:    "https://api.openai.com/v1" (set OPENAI_API_KEY env var)
+#   Ollama:    "http://127.0.0.1:11434/v1"
+#   LM Studio: "http://127.0.0.1:1234/v1"
+upstream_api_base: "https://api.openai.com/v1"
+upstream_api_key: ""
+
+# FastAPI gateway settings
+proxy_host: "127.0.0.1"
+proxy_port: 8080
+upstream_timeout: 120.0
+
+# Enterprise API security & CORS (keep proxy/dashboard/admin keys in .env or secret manager)
+rate_limit_rpm: 120
+max_request_bytes: 1048576
+allow_private_network_upstreams: false
+cors_allowed_origins: []
+output_enforcement: "flag"               # flag | redact | block
+stream_buffer_before_delivery: false     # true = inspect full SSE stream before client delivery
+db_path: "rampart_audit.db"
+
+# Independent tool permission policy
+allowed_tools: []
+blocked_tools:
+  - "exec"
+  - "shell"
+  - "bash"
+  - "eval"
+  - "system"
+  - "powershell"
+  - "cmd"
+  - "delete_all"
+  - "drop_table"
+
+# Audit logging
+audit_log_path: null
+log_matched_text: true
+extra_heuristic_rules: []

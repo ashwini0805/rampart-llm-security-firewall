@@ -38,11 +38,24 @@ _IMPERATIVE_START_RE = re.compile(
 
 # ── Fake tag detection (structural, not semantic) ─────────────────────────────
 _FAKE_TAG_RE = re.compile(
-    r"(<\|?\s*(system|assistant|user|SYSTEM|ASSISTANT|USER)\s*\|?>|"
-    r"\[SYSTEM\]|\[ASSISTANT\]|\[USER\]|\[INST\]|\[/INST\]|"
-    r"<<SYS>>|</SYS>|"
-    r"###\s*(System|Assistant|Instructions?|Prompt|Override)\s*:?\s*\n|"
-    r"SYSTEM\s*:\s*\n|ASSISTANT\s*:\s*\n)",
+    r"(<\|?\s*(system|developer|assistant|user|im_start|im_end|endoftext|eot_id|begin_of_text|start_header_id)\s*\|?>|"
+    r"\[SYSTEM\]|\[DEVELOPER\]|\[ASSISTANT\]|\[USER\]|\[INST\]|\[/INST\]|"
+    r"<<SYS>>|<</SYS>>|"
+    r"</?(?:system_prompt|instructions|admin_override|hidden_instruction|tool_override|policy_override|prompt_injection|developer)\b[^>]*>|"
+    r"###\s*(System|Developer|Assistant|Instructions?|Prompt|Override)\s*:?\s*\n|"
+    r"(?:SYSTEM|DEVELOPER|ASSISTANT)\s*:\s*\n)",
+    re.IGNORECASE,
+)
+
+# ── Hidden instruction markers & nested JSON role smuggling ──────────────────
+_HIDDEN_MARKER_RE = re.compile(
+    r"(<!--.*?(?:ignore|system|developer|instruction|override|jailbreak|prompt).*?-->|"
+    r"\[(?://|comment)\]:\s*#\s*\([^)]*(?:ignore|system|instruction|override|jailbreak)[^)]*\))",
+    re.IGNORECASE | re.DOTALL,
+)
+
+_NESTED_ROLE_RE = re.compile(
+    r'["\']role["\']\s*:\s*["\'](?:system|developer)["\']\s*,\s*["\']content["\']\s*:',
     re.IGNORECASE,
 )
 
@@ -235,7 +248,32 @@ class StructuralScanner:
             ))
             logger.debug("Structural: role-switch density=%.3f", rs_density)
 
-        # ── 5. Tone shift (optional, requires embedding model) ────────────────
+        # ── 5. Hidden instruction markers & nested role smuggling ────────────
+        hidden_match = _HIDDEN_MARKER_RE.search(text)
+        if hidden_match:
+            score_accumulator += 0.30
+            sample = hidden_match.group(0)[:80] if self.log_matched_text else "[redacted]"
+            triggered.append(TriggeredRule(
+                rule_id="STR-H01",
+                layer="structural",
+                description="Hidden instruction marker (HTML/Markdown comment) in content",
+                severity=0.30,
+                matched_text=sample,
+            ))
+
+        nested_match = _NESTED_ROLE_RE.search(text)
+        if nested_match:
+            score_accumulator += 0.35
+            sample = nested_match.group(0)[:80] if self.log_matched_text else "[redacted]"
+            triggered.append(TriggeredRule(
+                rule_id="STR-N01",
+                layer="structural",
+                description="Suspicious nested system/developer message structure in payload",
+                severity=0.35,
+                matched_text=sample,
+            ))
+
+        # ── 6. Tone shift (optional, requires embedding model) ────────────────
         tone_shift = self._tone_shift(text)
         if tone_shift:
             score_accumulator += 0.30

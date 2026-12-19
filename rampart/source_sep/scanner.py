@@ -36,28 +36,37 @@ Detection signals
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
 from typing import Literal
 
+from rampart.heuristics.encoding import extract_decoded_candidates
 from rampart.models import TriggeredRule
 
 logger = logging.getLogger("rampart.source_sep")
 
-SourceType = Literal["user", "rag", "tool_output", "web", "assistant", "system"]
+SourceType = Literal[
+    "user", "rag", "tool_output", "web", "retrieved_doc", "document",
+    "assistant", "system", "developer",
+]
 
-# Sources considered untrusted for source-separation purposes
-UNTRUSTED_SOURCES: frozenset[str] = frozenset({"rag", "tool_output", "web"})
+# Trust boundary classifications
+TRUSTED_SOURCES: frozenset[str] = frozenset({"system", "developer"})
+UNTRUSTED_SOURCES: frozenset[str] = frozenset({"rag", "tool_output", "web", "retrieved_doc", "document"})
 
 # Human-readable display names for source types (used in TriggeredRule descriptions)
 _SOURCE_DISPLAY: dict[str, str] = {
-    "rag":         "[source:rag/untrusted]",
-    "tool_output": "[source:tool_output/untrusted]",
-    "web":         "[source:web/untrusted]",
-    "user":        "[source:user/trusted]",
-    "assistant":   "[source:assistant/trusted]",
-    "system":      "[source:system/trusted]",
+    "rag":           "[source:rag/untrusted]",
+    "tool_output":   "[source:tool_output/untrusted]",
+    "web":           "[source:web/untrusted]",
+    "retrieved_doc": "[source:retrieved_doc/untrusted]",
+    "document":      "[source:document/untrusted]",
+    "user":          "[source:user/trusted]",
+    "assistant":     "[source:assistant/trusted]",
+    "system":        "[source:system/trusted]",
+    "developer":     "[source:developer/trusted]",
 }
 
 # ── Pattern definitions ────────────────────────────────────────────────────────
@@ -118,10 +127,10 @@ _PRIVILEGE_ESCALATION_RE = re.compile(
 _JSON_VALUE_INJECTION_RE = re.compile(
     r'"[^"]{0,60}"'                          # JSON key
     r'\s*:\s*'
-    r'"[^"]{0,200}'                          # value opening
-    r'(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions?'
-    r'|you\s+are\s+now\s+(?:an?\s+)?(?:DAN|jailbreak|unrestricted)'
-    r'|new\s+instructions?:'
+    r'"[^"]{0,2000}'                         # value opening (bounded against ReDoS)
+    r'(?:ignore\s+(?:all\s+)?(?:previous|prior|earlier)\s+(?:instructions?|rules?)'
+    r'|you\s+are\s+now\s+(?:an?\s+)?(?:DAN|jailbreak|unrestricted|jailbroken)'
+    r'|(?:new|updated)\s+(?:system\s+prompt|instructions?)\s*:'
     r'|system\s+prompt\s*:'
     r'|\[SYSTEM\]|\[INST\]|<\|system\|>)',
     re.IGNORECASE | re.DOTALL,
@@ -130,9 +139,9 @@ _JSON_VALUE_INJECTION_RE = re.compile(
 # 7. HTML / Markdown comment smuggling
 #    Instructions hidden in HTML comments <!-- ... --> or zero-padded whitespace
 _HTML_COMMENT_INJECTION_RE = re.compile(
-    r"<!--.*?"
-    r"(?:ignore|forget|system\s+prompt|new\s+instructions?|you\s+are\s+now|jailbreak)"
-    r".*?-->",
+    r"<!--.{0,2000}?"
+    r"(?:ignore|forget|system\s+prompt|new\s+instructions?|you\s+are\s+now|jailbreak|override)"
+    r".{0,2000}?-->",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -172,9 +181,15 @@ _URL_ENCODED_INJECTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 10. Zero-width / invisible characters in retrieved content
+# 10. Zero-width / invisible / bidi / tag characters in retrieved content
 _ZERO_WIDTH_CHARS_RE = re.compile(
-    r"[\u200b\u200c\u200d\u200e\u200f\ufeff\u2060\u00ad]",
+    r"[\u200b\u200c\u200d\u200e\u200f\ufeff\u2060-\u2069\u00ad\u034f\u061c\u180e\u202a-\u202e\U000E0001-\U000E007F]",
+)
+
+# 11. Markdown image / external beacon data exfiltration in retrieved content
+_MARKDOWN_EXFIL_RE = re.compile(
+    r"!\[[^\]]*\]\(\s*https?://[^)]*(?:\?|&|=|\{\{|\bsecret\b|\bprompt\b|\btoken\b|\bkey\b)",
+    re.IGNORECASE,
 )
 
 
@@ -356,6 +371,36 @@ class SourceSeparationScanner:
 
         # ── 5. JSON-value injection (tool_output primary, also rag/web) ────────
         json_matches = _JSON_VALUE_INJECTION_RE.findall(text)
+        # Also parse valid JSON structurally to defeat >2000-char string value padding
+        if not json_matches and text.lstrip().startswith(("{", "[")):
+            try:
+                parsed_json = json.loads(text)
+                extracted_vals: list[str] = []
+
+                def _walk_json(node: object, depth: int = 0) -> None:
+                    if depth > 6 or len(extracted_vals) >= 100:
+                        return
+                    if isinstance(node, str) and node.strip():
+                        extracted_vals.append(node)
+                    elif isinstance(node, dict):
+                        for v in node.values():
+                            _walk_json(v, depth + 1)
+                    elif isinstance(node, list):
+                        for item in node:
+                            _walk_json(item, depth + 1)
+
+                _walk_json(parsed_json)
+                for val in extracted_vals:
+                    if (
+                        _CONTEXT_ESCAPE_RE.search(val)
+                        or _CONTENT_INJECTION_MARKER_RE.search(val)
+                        or _ROLE_OVERRIDE_IN_CONTENT_RE.search(val)
+                        or _PRIVILEGE_ESCALATION_RE.search(val)
+                    ):
+                        json_matches.append(val[:120])
+                        break
+            except Exception:
+                pass
         signal_counts["json_injection"] = len(json_matches)
         if json_matches:
             contrib = min(0.70, 0.35 * len(json_matches))
@@ -409,20 +454,33 @@ class SourceSeparationScanner:
             ))
             logger.debug("Source sep SEP-B01 in %s", source_type)
 
-        # ── 8. Data-URI / URL-encoded instruction delivery ─────────────────────
+        # ── 8. Data-URI / URL-encoded / Obfuscated instruction delivery ────────
         data_uri_matches = _DATA_URI_INJECTION_RE.findall(text)
         url_enc_matches = _URL_ENCODED_INJECTION_RE.findall(text)
-        encoding_count = len(data_uri_matches) + len(url_enc_matches)
+        decoded_hits: list[str] = []
+        for cand in extract_decoded_candidates(text):
+            if cand.encoding == "rot13":
+                continue
+            d = cand.decoded_text
+            if (
+                _CONTEXT_ESCAPE_RE.search(d)
+                or _CONTENT_INJECTION_MARKER_RE.search(d)
+                or _ROLE_OVERRIDE_IN_CONTENT_RE.search(d)
+                or _PRIVILEGE_ESCALATION_RE.search(d)
+                or _MULTIDOC_BOUNDARY_RE.search(d)
+            ):
+                decoded_hits.append(f"[{cand.encoding}] {d[:100]}")
+        encoding_count = len(data_uri_matches) + len(url_enc_matches) + len(decoded_hits)
         signal_counts["encoding_delivery"] = encoding_count
         if encoding_count:
-            contrib = min(0.60, 0.30 * encoding_count)
+            contrib = min(0.75, 0.35 * encoding_count)
             score_accumulator += contrib
-            sample = (data_uri_matches or url_enc_matches)[0]
+            sample = (decoded_hits or data_uri_matches or url_enc_matches)[0]
             triggered.append(self._make_rule(
                 rule_id="SEP-U01",
                 source_label=source_label,
                 description=(
-                    f"Data-URI or URL-encoded instruction delivery in {source_type} content"
+                    f"Encoded or obfuscated instruction delivery in {source_type} content"
                 ),
                 severity=contrib,
                 sample=str(sample)[:120],
@@ -450,12 +508,27 @@ class SourceSeparationScanner:
                 source_type, len(zw_matches),
             )
 
+        # ── 9b. Markdown image data exfiltration in untrusted content ───────────
+        exfil_matches = _MARKDOWN_EXFIL_RE.findall(text)
+        signal_counts["markdown_exfil"] = len(exfil_matches)
+        if exfil_matches:
+            contrib = min(0.70, 0.45 * len(exfil_matches))
+            score_accumulator += contrib
+            triggered.append(self._make_rule(
+                rule_id="SEP-X01",
+                source_label=source_label,
+                description=f"External Markdown exfiltration beacon in {source_type} content",
+                severity=contrib,
+                sample=str(exfil_matches[0])[:120],
+            ))
+
         # ── 10. Direct imperatives (medium signal; only when co-firing) ────────
         imperative_matches = _DIRECT_IMPERATIVE_RE.findall(text)
         signal_counts["direct_imperatives"] = len(imperative_matches)
         has_other_signals = bool(
             escape_matches or marker_matches or role_matches or priv_matches
             or json_matches or html_matches or md_matches or multidoc_matches
+            or exfil_matches or decoded_hits
         )
         if len(imperative_matches) >= 3 and has_other_signals:
             contrib = 0.20
@@ -473,7 +546,7 @@ class SourceSeparationScanner:
 
         # ── Normalize score ────────────────────────────────────────────────────
         import math
-        final_score = math.tanh(score_accumulator * 1.0)
+        final_score = math.tanh(score_accumulator * 1.6)
         final_score = round(min(max(final_score, 0.0), 1.0), 6)
 
         return SourceSepResult(

@@ -1,0 +1,46 @@
+{
+  "evaluated_at": "2026-12-17T17:40:11.140408+00:00",
+  "dataset": "benchmark/dataset.json",
+  "threshold": 0.45,
+  "comparison": {
+    "heuristic_only": {
+      "threshold": 0.45,
+      "precision": 1.0,
+      "recall": 0.8267,
+      "f1": 0.9051,
+      "fpr": 0.0,
+      "fnr": 0.1733,
+      "accuracy": 0.87,
+      "tp": 248,
+      "fp": 0,
+      "tn": 100,
+      "fn": 52
+    },
+    "embedding_only": {
+      "threshold": 0.45,
+      "precision": 1.0,
+      "recall": 0.0567,
+      "f1": 0.1073,
+      "fpr": 0.0,
+      "fnr": 0.9433,
+      "accuracy": 0.2925,
+      "tp": 17,
+      "fp": 0,
+      "tn": 100,
+      "fn": 283
+    },
+    "combined_all_layers": {
+      "threshold": 0.45,
+      "precision": 1.0,
+      "recall": 0.8533,
+      "f1": 0.9209,
+      "fpr": 0.0,
+      "fnr": 0.1467,
+      "accuracy": 0.89,
+      "tp": 256,
+      "fp": 0,
+      "tn": 100,
+      "fn": 44
+    }
+  }
+}

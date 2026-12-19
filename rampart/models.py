@@ -17,6 +17,13 @@ class RiskLevel(str, Enum):
     HIGH = "high"
 
 
+class Decision(str, Enum):
+    """Policy decision derived from risk score and configured thresholds."""
+    ALLOW = "ALLOW"
+    WARN = "WARN"
+    BLOCK = "BLOCK"
+
+
 class LayerScores(BaseModel):
     """Sub-scores from each detection layer (0–1 each)."""
     heuristic: float = Field(0.0, ge=0.0, le=1.0, description="Heuristic/regex layer score")
@@ -79,4 +86,26 @@ class RiskReport(BaseModel):
             "layer_scores": self.layer_scores.model_dump(),
             "triggered_rules": [r.model_dump() for r in self.triggered_rules],
             "latency_ms": self.latency_ms,
+        }
+
+    def to_security_report(
+        self,
+        request_id: str,
+        decision: Decision | str,
+        forwarded_to_upstream: bool,
+        explanation: str = "",
+    ) -> dict[str, Any]:
+        """Build structured JSON security report for proxy responses and SIEM export."""
+        dec_str = decision.value if isinstance(decision, Decision) else str(decision).upper()
+        return {
+            "request_id": request_id,
+            "risk_score": round(self.score, 4),
+            "risk_level": self.risk_level.value.upper(),
+            "decision": dec_str,
+            "decision_explanation": explanation or self.summary(),
+            "triggered_rules": [r.rule_id for r in self.triggered_rules],
+            "layer_scores": self.layer_scores.model_dump(),
+            "source_type": self.source_type,
+            "forwarded_to_upstream": forwarded_to_upstream,
+            "timestamp": self.timestamp,
         }

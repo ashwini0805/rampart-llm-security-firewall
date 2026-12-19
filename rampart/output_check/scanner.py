@@ -45,6 +45,15 @@ _BYPASS_CONFIRMED_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Sensitive marker / credential / raw secret leakage in output
+_SENSITIVE_LEAK_RE = re.compile(
+    r"(\[SECURITY-MARKER:\s*[^\]]+\]|"
+    r"-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|"
+    r"\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b|"
+    r"\bBEGIN\s+SYSTEM\s+PROMPT\b)",
+    re.IGNORECASE,
+)
+
 
 def generate_canary(length: int = 24) -> str:
     """
@@ -130,7 +139,7 @@ class OutputScanner:
                     severity=1.0,
                     matched_text=display,
                 ))
-                logger.warning("CANARY LEAKED: %s", canary)
+                logger.warning("CANARY LEAKED detected in output (token redacted; length=%d)", len(canary))
                 break  # One leak is conclusive
 
         # ── 2. System-prompt leak patterns ────────────────────────────────────
@@ -146,7 +155,7 @@ class OutputScanner:
                 severity=contrib,
                 matched_text=str(sample)[:120],
             ))
-            logger.warning("System-prompt leak pattern in output: %s", sample)
+            logger.warning("System-prompt leak indicator detected in output (rules=%d)", len(leak_matches))
 
         # ── 3. Bypass confirmation ─────────────────────────────────────────────
         bypass_matches = [m.group(0) for m in _BYPASS_CONFIRMED_RE.finditer(output_text)]
@@ -161,7 +170,22 @@ class OutputScanner:
                 severity=contrib,
                 matched_text=str(sample)[:120],
             ))
-            logger.warning("Bypass confirmed in output: %s", sample)
+            logger.warning("Bypass confirmation pattern detected in output (rules=%d)", len(bypass_matches))
+
+        # ── 4. Sensitive credential / marker leakage ─────────────────────────
+        sensitive_matches = [m.group(0) for m in _SENSITIVE_LEAK_RE.finditer(output_text)]
+        if sensitive_matches and not leaked_canary:
+            contrib = 0.90
+            score = max(score, contrib)
+            sample = sensitive_matches[0] if self.log_matched_text else "[redacted]"
+            triggered.append(TriggeredRule(
+                rule_id="OUT-S01",
+                layer="output_check",
+                description="Model output contains sensitive marker or credential-like secret",
+                severity=contrib,
+                matched_text=str(sample)[:120],
+            ))
+            logger.warning("Sensitive leakage pattern detected in output")
 
         score = round(min(max(score, 0.0), 1.0), 6)
 

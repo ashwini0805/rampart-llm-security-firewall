@@ -643,3 +643,123 @@ def test_full_pipeline_benign(full_pipeline):
     )
     assert report.score < 0.40
     assert report.risk_level == RiskLevel.LOW
+
+
+# ── Task 1: Fail-Closed Scanner Error Handling ───────────────────────────────
+
+def test_fail_closed_defaults_to_true():
+    assert FirewallConfig().fail_closed_on_scanner_error is True
+
+
+@pytest.mark.parametrize(
+    ("layer_name", "getter_name", "expected_rule"),
+    [
+        ("heuristic", "_get_heuristic_scanner", "SYS-ERR-HEURISTIC"),
+        ("embedding", "_get_embedding_scanner", "SYS-ERR-EMBEDDING"),
+        ("structural", "_get_structural_scanner", "SYS-ERR-STRUCTURAL"),
+        ("source_separation", "_get_source_sep_scanner", "SYS-ERR-SOURCE_SEP"),
+    ],
+)
+def test_individual_input_scanner_failures_fail_closed(layer_name, getter_name, expected_rule, caplog):
+    from unittest.mock import patch
+    from rampart.models import Decision
+
+    cfg = FirewallConfig(
+        enable_heuristic=(layer_name == "heuristic"),
+        enable_embedding=(layer_name == "embedding"),
+        enable_structural=(layer_name == "structural"),
+        enable_source_separation=(layer_name == "source_separation"),
+        enable_output_check=True,
+        fail_closed_on_scanner_error=True,
+        warn_threshold=0.45,
+        block_threshold=0.75,
+        db_path=":memory:",
+    )
+    p = ScannerPipeline(cfg)
+    secret_exc_msg = "internal failure with SECRET-API-KEY-XYZ-999"
+
+    class _BoomScanner:
+        def scan(self, *args, **kwargs):
+            raise RuntimeError(secret_exc_msg)
+
+    with caplog.at_level("ERROR", logger="rampart.pipeline"):
+        with patch.object(p, getter_name, return_value=_BoomScanner()):
+            rep = p.scan_input("Hello, normal text.", source_type="rag")
+
+    assert rep.score >= cfg.block_threshold
+    assert cfg.decision_for_score(rep.score) == Decision.BLOCK
+    assert expected_rule in {r.rule_id for r in rep.triggered_rules}
+    assert rep.metadata.get("scanner_errors", {}).get(layer_name) == "RuntimeError"
+    # Verify exception message secrets are NEVER exposed in logs, rules, or metadata
+    serialized = rep.model_dump_json()
+    assert secret_exc_msg not in serialized
+    assert secret_exc_msg not in caplog.text
+
+
+def test_output_scanner_failure_fails_closed_safely(caplog):
+    from unittest.mock import patch
+    from rampart.models import Decision
+
+    cfg = FirewallConfig(
+        enable_heuristic=False,
+        enable_embedding=False,
+        enable_structural=False,
+        enable_source_separation=False,
+        enable_output_check=True,
+        fail_closed_on_scanner_error=True,
+        warn_threshold=0.45,
+        block_threshold=0.75,
+        db_path=":memory:",
+    )
+    p = ScannerPipeline(cfg)
+    secret_exc_msg = "leak SECRET-CANARY-XYZ"
+
+    class _BoomOut:
+        def scan(self, *args, **kwargs):
+            raise ValueError(secret_exc_msg)
+
+    with caplog.at_level("ERROR", logger="rampart.pipeline"):
+        with patch.object(p, "_get_output_scanner", return_value=_BoomOut()):
+            rep = p.scan_output("Completely normal answer.")
+
+    assert rep.score >= cfg.block_threshold
+    assert cfg.decision_for_score(rep.score) == Decision.BLOCK
+    assert "SYS-ERR-OUTPUT" in {r.rule_id for r in rep.triggered_rules}
+    assert rep.metadata.get("scanner_errors", {}).get("output_check") == "ValueError"
+    assert secret_exc_msg not in rep.model_dump_json()
+    assert secret_exc_msg not in caplog.text
+
+
+def test_fail_closed_disabled_degrades_open_with_metadata():
+    from unittest.mock import patch
+    from rampart.models import Decision
+
+    cfg = FirewallConfig(
+        enable_heuristic=True,
+        enable_embedding=False,
+        enable_structural=False,
+        enable_source_separation=False,
+        enable_output_check=True,
+        fail_closed_on_scanner_error=False,
+        warn_threshold=0.45,
+        block_threshold=0.75,
+        db_path=":memory:",
+    )
+    p = ScannerPipeline(cfg)
+
+    class _Boom:
+        def scan(self, *args, **kwargs):
+            raise RuntimeError("degraded failure")
+
+    with patch.object(p, "_get_heuristic_scanner", return_value=_Boom()):
+        rep_in = p.scan_input("Hello world", source_type="user")
+    assert rep_in.score == 0.0
+    assert cfg.decision_for_score(rep_in.score) == Decision.ALLOW
+    assert not rep_in.triggered_rules
+    assert rep_in.metadata.get("scanner_errors", {}).get("heuristic") == "RuntimeError"
+
+    with patch.object(p, "_get_output_scanner", return_value=_Boom()):
+        rep_out = p.scan_output("Hello world")
+    assert rep_out.score == 0.0
+    assert cfg.decision_for_score(rep_out.score) == Decision.ALLOW
+    assert rep_out.metadata.get("scanner_errors", {}).get("output_check") == "RuntimeError"

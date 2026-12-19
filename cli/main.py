@@ -214,17 +214,21 @@ def scan(text, file, source, output, canary, config_path, json_out, quiet):
 @click.option("--port", default=8080, show_default=True, help="Bind port")
 @click.option("--config", "config_path", default=None, help="Path to config.yaml")
 @click.option("--reload", is_flag=True, help="Enable hot-reload (development mode)")
-def serve(host, port, config_path, reload):
+@click.option("--demo-upstream", is_flag=True, default=False,
+              help="Launch built-in local OpenAI-compatible demo LLM backend (no API key needed)")
+def serve(host, port, config_path, reload, demo_upstream):
     """
     Start the Rampart proxy server.
 
     \b
     Proxy listens on HOST:PORT and forwards requests to the upstream LLM API.
-    Set RAMPART_UPSTREAM_API_KEY or OPENAI_API_KEY for the upstream key.
+    Set RAMPART_UPSTREAM_API_KEY or OPENAI_API_KEY for the upstream key,
+    or pass --demo-upstream for a self-contained local demo backend.
 
     Example:
-      rampart serve --port 8080
-      # Then point your app at http://localhost:8080/v1/chat/completions
+      rampart serve --port 8080 --demo-upstream
+      # Open dashboard at http://127.0.0.1:8080/dashboard
+      # Point OpenAI SDK at http://127.0.0.1:8080/v1
     """
     import os
     from rampart.config import FirewallConfig
@@ -244,13 +248,51 @@ def serve(host, port, config_path, reload):
         if ctx.get_parameter_source("port") == click.core.ParameterSource.DEFAULT:
             port = cfg.proxy_port
 
+    if demo_upstream:
+        import socket
+        import time
+        import urllib.request
+        from proxy.demo_upstream import start_demo_upstream_in_thread
+
+        def _pick_demo_port(preferred: int = 11435) -> int:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                if s.connect_ex(("127.0.0.1", preferred)) != 0:
+                    try:
+                        s.bind(("127.0.0.1", preferred))
+                        return preferred
+                    except OSError:
+                        pass
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                return int(s.getsockname()[1])
+
+        demo_port = _pick_demo_port(11435)
+        start_demo_upstream_in_thread(host="127.0.0.1", port=demo_port)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for _ in range(30):
+            try:
+                with opener.open(f"http://127.0.0.1:{demo_port}/health", timeout=1) as resp:
+                    if resp.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.1)
+        os.environ["RAMPART_UPSTREAM_API_BASE"] = f"http://127.0.0.1:{demo_port}/v1"
+        os.environ.setdefault("RAMPART_AUTO_CANARY", "true")
+
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    mode_note = (
+        f"[bold yellow]Local Demo Upstream:[/bold yellow] {os.environ.get('RAMPART_UPSTREAM_API_BASE', 'http://127.0.0.1:11435/v1')}\n"
+        if demo_upstream
+        else f"[dim]Upstream API:    {cfg.upstream_api_base}[/dim]\n"
+    )
     console.print(Panel(
         f"[bold green]Rampart Proxy[/bold green] starting on [cyan]{host}:{port}[/cyan]\n"
-        f"[dim]Proxy endpoint:  http://{host}:{port}/v1/chat/completions[/dim]\n"
-        f"[dim]Health check:    http://{host}:{port}/health[/dim]\n"
-        f"[dim]Direct scan:     POST http://{host}:{port}/scan[/dim]\n"
-        f"[dim]Config inspect:  GET  http://{host}:{port}/config[/dim]",
-        title="[bold]🏰 Rampart Firewall[/bold]",
+        f"[dim]Dashboard UI:    http://{display_host}:{port}/dashboard[/dim]\n"
+        f"[dim]Proxy endpoint:  http://{display_host}:{port}/v1/chat/completions[/dim]\n"
+        f"[dim]Direct scan:     POST http://{display_host}:{port}/scan[/dim]\n"
+        f"[dim]Health check:    http://{display_host}:{port}/health[/dim]\n"
+        + mode_note,
+        title="[bold]Rampart Firewall[/bold]",
         border_style="green",
     ))
 
@@ -277,7 +319,9 @@ def serve(host, port, config_path, reload):
               help="Print a threshold-sweep table (0.1 → 0.9) after the main results")
 @click.option("--fast", is_flag=True, default=False,
               help="Run the fast heuristic-only benchmark (no embedding model load)")
-def benchmark(dataset, config_path, threshold, output_file, sweep, fast):
+@click.option("--compare", is_flag=True, default=False,
+              help="Compare heuristic-only, embedding-only, and combined detection modes")
+def benchmark(dataset, config_path, threshold, output_file, sweep, fast, compare):
     """
     Run the benchmark suite and report precision/recall/FPR.
 
@@ -293,6 +337,16 @@ def benchmark(dataset, config_path, threshold, output_file, sweep, fast):
     if fast:
         from benchmark.run_fast_benchmark import main as run_fast  # type: ignore
         run_fast()
+        return
+
+    if compare:
+        from benchmark.run_benchmark import run_comparison  # type: ignore
+        run_comparison(
+            dataset_path=dataset,
+            config_path=config_path,
+            threshold_override=threshold,
+            output_file=output_file,
+        )
         return
 
     from benchmark.run_benchmark import run_benchmark  # type: ignore
@@ -357,10 +411,11 @@ def canary(count):
 
     for _ in range(count):
         token = generate_canary()
-        console.print(f"[cyan]{token}[/cyan]")
+        # Emit token on its own clean plain-text line so automated tools can parse it reliably
+        click.echo(token)
         console.print(
-            f"[dim]Inject this into your system prompt, then use "
-            f"`rampart scan --output --canary {token} <response>` to check for leaks.[/dim]"
+            "[dim]Inject this token into your system prompt, then run "
+            "`rampart scan --output --canary <TOKEN> <response>` to check for leaks.[/dim]"
         )
         console.print()
 

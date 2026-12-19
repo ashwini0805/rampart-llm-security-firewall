@@ -34,6 +34,9 @@ class FirewallConfig(BaseSettings):
     """
     model_config = SettingsConfigDict(
         env_prefix="RAMPART_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
         case_sensitive=False,
     )
 
@@ -96,6 +99,63 @@ class FirewallConfig(BaseSettings):
         gt=0.0,
         description="HTTP timeout in seconds for upstream LLM requests",
     )
+    proxy_api_key: str = Field(
+        "",
+        description="Optional API key required by clients calling the Rampart proxy",
+    )
+    dashboard_api_key: str = Field(
+        "",
+        description="Optional API key protecting /dashboard/* read endpoints",
+    )
+    admin_api_key: str = Field(
+        "",
+        description="Admin API key required for runtime config changes (PUT /dashboard/config)",
+    )
+    rate_limit_rpm: int = Field(
+        120,
+        ge=1,
+        description="Maximum requests per minute per client identifier",
+    )
+    max_request_bytes: int = Field(
+        1_048_576,
+        ge=1024,
+        description="Maximum HTTP request body size in bytes (default 1 MB)",
+    )
+    allow_private_network_upstreams: bool = Field(
+        False,
+        description="Allow forwarding to RFC1918/private network IPs (loopback localhost still allowed for Ollama/LM Studio)",
+    )
+    cors_allowed_origins: list[str] = Field(
+        default_factory=list,
+        description="Explicit allowed CORS origins; empty restricts CORS to loopback localhost/127.0.0.1",
+    )
+    fail_closed_on_scanner_error: bool = Field(
+        True,
+        description="Apply conservative block-level penalty if an enabled critical scanner raises unexpectedly",
+    )
+    output_enforcement: str = Field(
+        "flag",
+        description="Output enforcement strategy: 'flag' (headers), 'redact' (mask leaked text), or 'block' (502)",
+    )
+    stream_buffer_before_delivery: bool = Field(
+        False,
+        description="If true, buffer streamed SSE chunks and inspect before delivering to client",
+    )
+    db_path: str = Field(
+        "rampart_audit.db",
+        description="SQLite database path for persistent security events and dashboard analytics",
+    )
+    allowed_tools: list[str] = Field(
+        default_factory=list,
+        description="Optional explicit allowlist of permitted tool names (empty = allow non-blocked tools)",
+    )
+    blocked_tools: list[str] = Field(
+        default_factory=lambda: [
+            "exec", "shell", "bash", "eval", "system",
+            "powershell", "cmd", "delete_all", "drop_table",
+        ],
+        description="Tools explicitly denied by independent tool permission enforcement",
+    )
 
     # ── Audit logging ────────────────────────────────────────────────────────
     audit_log_path: str | None = Field(
@@ -145,15 +205,17 @@ class FirewallConfig(BaseSettings):
         bool_fields = {
             "enable_heuristic", "enable_embedding", "enable_structural",
             "enable_source_separation", "enable_output_check", "auto_canary",
-            "log_matched_text",
+            "log_matched_text", "allow_private_network_upstreams",
+            "stream_buffer_before_delivery",
         }
         float_fields = {
             "warn_threshold", "block_threshold", "embedding_threshold", "upstream_timeout",
         }
-        int_fields = {"proxy_port"}
+        int_fields = {"proxy_port", "rate_limit_rpm", "max_request_bytes"}
         str_fields = {
             "embedding_model", "upstream_api_base", "upstream_api_key",
-            "proxy_host", "audit_log_path",
+            "proxy_host", "audit_log_path", "proxy_api_key",
+            "dashboard_api_key", "admin_api_key", "output_enforcement", "db_path",
         }
         for env_key, env_val in os.environ.items():
             if not env_key.upper().startswith(prefix):
@@ -191,3 +253,12 @@ class FirewallConfig(BaseSettings):
         if score >= self.warn_threshold:
             return RiskLevel.MEDIUM
         return RiskLevel.LOW
+
+    def decision_for_score(self, score: float):
+        """Map a combined score to Decision (ALLOW / WARN / BLOCK)."""
+        from rampart.models import Decision
+        if score >= self.block_threshold:
+            return Decision.BLOCK
+        if score >= self.warn_threshold:
+            return Decision.WARN
+        return Decision.ALLOW

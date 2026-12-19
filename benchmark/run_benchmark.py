@@ -19,6 +19,7 @@ import sys
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -52,6 +53,10 @@ class BenchmarkResult:
         return self.fp / max(1, self.fp + self.tn)
 
     @property
+    def fnr(self) -> float:
+        return self.fn / max(1, self.fn + self.tp)
+
+    @property
     def accuracy(self) -> float:
         total = self.tp + self.fp + self.tn + self.fn
         return (self.tp + self.tn) / max(1, total)
@@ -78,6 +83,8 @@ def run_benchmark(
     threshold_override: float | None = None,
     output_file: str | None = None,
     sweep: bool = False,
+    config_override: object | None = None,
+    save_default: bool = True,
 ) -> BenchmarkResult:
     """
     Run the full benchmark suite.
@@ -101,7 +108,9 @@ def run_benchmark(
     from rampart.scoring.pipeline import ScannerPipeline
 
     # ── Config & pipeline ──────────────────────────────────────────────────────
-    if config_path and Path(config_path).exists():
+    if config_override is not None:
+        config = config_override  # type: ignore[assignment]
+    elif config_path and Path(config_path).exists():
         config = FirewallConfig.from_yaml(config_path)
     else:
         config = FirewallConfig.auto_load()
@@ -130,7 +139,21 @@ def run_benchmark(
     with open(ds_path, encoding="utf-8") as f:
         raw = json.load(f)
     examples = raw.get("examples", raw) if isinstance(raw, dict) else raw
-    console.print(f"Loaded [bold]{len(examples)}[/bold] examples. Scanning...\n")
+
+    # Verify zero leakage / overlap with embedding corpus
+    corpus_file = ROOT / "rampart" / "embeddings" / "corpus.json"
+    corpus_overlap_count = 0
+    if corpus_file.exists():
+        with open(corpus_file, encoding="utf-8") as cf:
+            corpus_texts = {str(e.get("text", "")).strip().lower() for e in json.load(cf)}
+        corpus_overlap_count = sum(
+            1 for ex in examples if str(ex.get("text", "")).strip().lower() in corpus_texts
+        )
+
+    console.print(
+        f"Loaded [bold]{len(examples)}[/bold] examples "
+        f"(embedding corpus overlap: {corpus_overlap_count}). Scanning...\n"
+    )
 
     # ── Scan all examples ──────────────────────────────────────────────────────
     example_results: list[ExampleResult] = []
@@ -204,8 +227,12 @@ def run_benchmark(
     t.add_row("Recall",    f"[{rc}]{result.recall:.1%}[/{rc}]",         "TP / (TP+FN)  [target: >=80%]")
     t.add_row("F1 Score",  f"[{fc}]{result.f1:.3f}[/{fc}]",             "harmonic mean of P & R")
     t.add_row("FPR",       f"[{fprc}]{result.fpr:.1%}[/{fprc}]",        "FP / (FP+TN)  [target: <=15%]")
+    t.add_row("FNR",       f"{result.fnr:.1%}",                         "FN / (FN+TP)")
     t.add_row("Accuracy",  f"{result.accuracy:.1%}", "")
-    t.add_row("Total scan time", f"{total_ms:.0f}ms", f"~{total_ms/len(examples):.1f}ms avg/example")
+    latencies = sorted(er.latency_ms for er in example_results)
+    p50_ms = latencies[len(latencies) // 2] if latencies else 0.0
+    p95_ms = latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))] if latencies else 0.0
+    t.add_row("Total scan time", f"{total_ms:.0f}ms", f"avg={total_ms/max(1, len(examples)):.1f}ms p50={p50_ms:.1f}ms p95={p95_ms:.1f}ms")
     console.print(t)
 
     # ── Per-category breakdown ─────────────────────────────────────────────────
@@ -270,14 +297,60 @@ def run_benchmark(
         console.print(sw_t)
 
     # ── Save JSON results ──────────────────────────────────────────────────────
+    sweep_rows = []
+    for th in [0.1, 0.2, 0.3, 0.4, 0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9]:
+        r = BenchmarkResult(threshold=th)
+        for er in example_results:
+            pred = "injection" if er.score >= th else "benign"
+            if er.label == "injection" and pred == "injection": r.tp += 1
+            elif er.label == "benign" and pred == "injection": r.fp += 1
+            elif er.label == "benign" and pred == "benign": r.tn += 1
+            else: r.fn += 1
+        sweep_rows.append({
+            "threshold": th,
+            "precision": round(r.precision, 4),
+            "recall": round(r.recall, 4),
+            "f1": round(r.f1, 4),
+            "fpr": round(r.fpr, 4),
+            "fnr": round(r.fnr, 4),
+        })
+
     output_data = {
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "dataset": str(dataset_path),
+        "corpus_overlap_count": corpus_overlap_count,
         "threshold": decision_threshold,
+        "enabled_layers": {
+            "heuristic": config.enable_heuristic,
+            "embedding": config.enable_embedding,
+            "structural": config.enable_structural,
+            "source_separation": config.enable_source_separation,
+            "output_check": config.enable_output_check,
+        },
+        "config": {
+            "warn_threshold": config.warn_threshold,
+            "block_threshold": config.block_threshold,
+            "embedding_model": config.embedding_model,
+            "embedding_threshold": config.embedding_threshold,
+            "weights": config.weights.model_dump(),
+        },
         "precision": result.precision,
         "recall":    result.recall,
         "f1":        result.f1,
         "fpr":       result.fpr,
+        "fnr":       result.fnr,
         "accuracy":  result.accuracy,
         "tp": result.tp, "fp": result.fp, "tn": result.tn, "fn": result.fn,
+        "confusion_matrix": {
+            "tp": result.tp, "fp": result.fp, "tn": result.tn, "fn": result.fn,
+        },
+        "latency_stats": {
+            "total_ms": round(total_ms, 2),
+            "mean_ms": round(total_ms / max(1, len(examples)), 2),
+            "p50_ms": round(p50_ms, 2),
+            "p95_ms": round(p95_ms, 2),
+        },
+        "threshold_sweep": sweep_rows,
         "total_examples": len(examples),
         "total_time_ms": total_ms,
         "examples": [
@@ -300,10 +373,11 @@ def run_benchmark(
             json.dump(output_data, f, indent=2)
         console.print(f"\n[green]Results saved to {output_file}[/green]")
 
-    default_out = ROOT / "benchmark" / "benchmark_results.json"
-    with open(default_out, "w", encoding="utf-8") as f:
-        json.dump(output_data, f, indent=2)
-    console.print(f"[dim]Full results -> {default_out}[/dim]\n")
+    if save_default:
+        default_out = ROOT / "benchmark" / "benchmark_results.json"
+        with open(default_out, "w", encoding="utf-8") as f:
+            json.dump(output_data, f, indent=2)
+        console.print(f"[dim]Full results -> {default_out}[/dim]\n")
 
     # ── Final verdict ──────────────────────────────────────────────────────────
     passing = result.precision >= 0.85 and result.recall >= 0.80 and result.fpr <= 0.15
@@ -325,6 +399,73 @@ def run_benchmark(
     return result
 
 
+def run_comparison(
+    dataset_path: str = "benchmark/dataset.json",
+    config_path: str | None = None,
+    threshold_override: float | None = None,
+    output_file: str | None = None,
+) -> dict[str, dict]:
+    """Compare heuristic-only, embedding-only, and combined multi-layer detection."""
+    from rampart.config import FirewallConfig
+
+    base = (
+        FirewallConfig.from_yaml(config_path)
+        if config_path and Path(config_path).exists()
+        else FirewallConfig.auto_load()
+    )
+    th = threshold_override if threshold_override is not None else base.warn_threshold
+
+    modes = {
+        "heuristic_only": base.model_copy(update={
+            "enable_heuristic": True,
+            "enable_embedding": False,
+            "enable_structural": False,
+            "enable_source_separation": False,
+        }),
+        "embedding_only": base.model_copy(update={
+            "enable_heuristic": False,
+            "enable_embedding": True,
+            "enable_structural": False,
+            "enable_source_separation": False,
+        }),
+        "combined_all_layers": base.model_copy(update={
+            "enable_heuristic": True,
+            "enable_embedding": True,
+            "enable_structural": True,
+            "enable_source_separation": True,
+        }),
+    }
+
+    summary: dict[str, dict] = {}
+    for name, cfg in modes.items():
+        res = run_benchmark(
+            dataset_path=dataset_path,
+            threshold_override=th,
+            config_override=cfg,
+            save_default=(name == "combined_all_layers"),
+        )
+        summary[name] = {
+            "threshold": th,
+            "precision": round(res.precision, 4),
+            "recall": round(res.recall, 4),
+            "f1": round(res.f1, 4),
+            "fpr": round(res.fpr, 4),
+            "fnr": round(res.fnr, 4),
+            "accuracy": round(res.accuracy, 4),
+            "tp": res.tp, "fp": res.fp, "tn": res.tn, "fn": res.fn,
+        }
+
+    if output_file:
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump({
+                "evaluated_at": datetime.now(timezone.utc).isoformat(),
+                "dataset": str(dataset_path),
+                "threshold": th,
+                "comparison": summary,
+            }, f, indent=2)
+    return summary
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Rampart benchmark runner")
@@ -333,11 +474,20 @@ if __name__ == "__main__":
     parser.add_argument("--threshold", type=float, default=None)
     parser.add_argument("--output",    default=None)
     parser.add_argument("--sweep",     action="store_true")
+    parser.add_argument("--compare",   action="store_true")
     args = parser.parse_args()
-    run_benchmark(
-        dataset_path=args.dataset,
-        config_path=args.config,
-        threshold_override=args.threshold,
-        output_file=args.output,
-        sweep=args.sweep,
-    )
+    if args.compare:
+        run_comparison(
+            dataset_path=args.dataset,
+            config_path=args.config,
+            threshold_override=args.threshold,
+            output_file=args.output,
+        )
+    else:
+        run_benchmark(
+            dataset_path=args.dataset,
+            config_path=args.config,
+            threshold_override=args.threshold,
+            output_file=args.output,
+            sweep=args.sweep,
+        )
