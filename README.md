@@ -12,7 +12,6 @@ It detects, scores, and enforces security policies against prompt injection atte
 
 > **Defense-in-Depth Notice:** Rampart provides continuous risk scoring, explainable rule telemetry, and independent policy enforcement. No classifier guarantees 100% detection against adaptive adversaries. Use it alongside least-privilege tool permissions and strict backend authorization.
 
----
 
 ## 📌 1. Project Overview
 
@@ -65,7 +64,6 @@ Jailbreak instructions and obfuscated payloads, including Base64, URL encoding, 
 
 External webpages, emails, documents, database records, and API responses may contain hidden instructions that influence an AI agent.
 
----
 
 ## 🏗️ 4. System Architecture
 
@@ -101,7 +99,6 @@ flowchart TD
 8. Security events and telemetry are stored in SQLite.
 9. The SOC dashboard displays monitoring information.
 
----
 
 ## 🔍 5. Detection Methodology
 
@@ -182,7 +179,6 @@ The tool policy enforcement component checks declared tools and LLM-returned too
 
 Tool permission enforcement operates independently of classifier risk scores.
 
----
 
 ## 🛠️ 6. Technology Stack
 
@@ -202,7 +198,6 @@ Tool permission enforcement operates independently of classifier risk scores.
 | Testing | Pytest |
 | LLM Integration | OpenAI-compatible APIs, Ollama, LM Studio |
 
----
 
 ## 🚀 7. Installation and Setup
 
@@ -318,7 +313,6 @@ db_path: "rampart_audit.db"
 
 Never upload real API keys, passwords, or secret configuration files to GitHub.
 
----
 
 ## 💻 9. Command-Line Interface
 
@@ -416,7 +410,6 @@ The default configuration uses a warning threshold of `0.45` and a blocking thre
 
 A blocked request should not be forwarded to the upstream LLM.
 
----
 
 ## 📊 11. SOC Security Dashboard
 
@@ -542,7 +535,6 @@ The benchmark methodology includes:
 
 Benchmark results should be generated from the actual dataset and configuration used for the evaluation.
 
----
 
 ## 🔐 14. Security Considerations and Limitations
 
@@ -556,7 +548,6 @@ Important limitations include:
 - The in-memory rate limiter is intended for a single-node deployment. Distributed deployments need shared rate limiting.
 - Backend authorization and tool permissions must still be enforced independently.
 
----
 
 ## 🔮 15. Future Improvements
 
@@ -569,7 +560,6 @@ Important limitations include:
 - Automated adversarial red-team testing.
 - Enhanced security analytics and reporting.
 
----
 
 ## 🎓 16. Learning Outcomes
 
@@ -585,7 +575,6 @@ Through this project, I explored:
 - Security telemetry and SOC monitoring.
 - Python development and automated testing.
 
----
 
 ## 👩‍💻 17. Author
 
@@ -600,7 +589,6 @@ Areas of Interest:
 - Application Security
 - Vulnerability Assessment and Penetration Testing
 
----
 
 ## 📄 License
 
