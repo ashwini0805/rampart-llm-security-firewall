@@ -221,6 +221,8 @@ cd rampart-llm-security-firewall
 ```bash
 python -m venv .venv
 ```
+![venv](venv.png)
+
 
 ### Step 3: Activate the Environment
 
@@ -246,18 +248,20 @@ pip install -e ".[dev]"
 
 ### Step 5: Run Automated Tests
 
-![pytest](pytest.png)
-
 
 ```bash
 python -m pytest -v
 ```
+
+![pytest](pytest.png)
 
 ### Step 6: Start Rampart
 
 ```bash
 firewall serve --demo-upstream
 ```
+![firewall](firewall%20server.png)
+
 
 The built-in demo upstream allows local testing without requiring a paid external LLM API key.
 
