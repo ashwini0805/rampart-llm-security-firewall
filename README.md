@@ -434,25 +434,39 @@ The dashboard connects to the backend telemetry and SQLite database.
 
 **1. SOC Dashboard Overview**
 
+![Dashboard](dashboard.png)
+
+
 <!-- Add your dashboard overview screenshot here -->
 <!-- Example: ![Rampart Dashboard](docs/screenshots/dashboard-overview.png) -->
 
 **2. Security Analytics**
+
+![Security Overview](security.png)
 
 <!-- Add your security analytics screenshot here -->
 <!-- Example: ![Security Analytics](docs/screenshots/dashboard-analytics.png) -->
 
 **3. Security Events**
 
+![Live Security Analytics](live%20security%20analytic.png)
+
 <!-- Add your security events screenshot here -->
 <!-- Example: ![Security Events](docs/screenshots/dashboard-events.png) -->
 
 **4. Detection Engine**
 
+![Detection Engine](detection%20engine.png)
+
+
 <!-- Add your detection engine screenshot here -->
 <!-- Example: ![Detection Engine](docs/screenshots/dashboard-engine.png) -->
 
 **5. Configuration and Health Monitoring**
+
+
+![Security Report](security%20report.png)
+
 
 <!-- Add your configuration screenshot here -->
 
