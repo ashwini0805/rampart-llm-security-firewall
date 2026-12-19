@@ -1,4 +1,4 @@
-# 🛡️ Rampart – Enterprise LLM Prompt Injection Firewall & AI Security Gateway
+#  Rampart – Enterprise LLM Prompt Injection Firewall & AI Security Gateway
 
 **Rampart** is a self-hostable AI security gateway and Python middleware that sits between an application and an LLM API such as OpenAI, Ollama, LM Studio, or any OpenAI-compatible runtime.
 
@@ -13,7 +13,7 @@ It detects, scores, and enforces security policies against prompt injection atte
 > **Defense-in-Depth Notice:** Rampart provides continuous risk scoring, explainable rule telemetry, and independent policy enforcement. No classifier guarantees 100% detection against adaptive adversaries. Use it alongside least-privilege tool permissions and strict backend authorization.
 
 
-## 📌 1. Project Overview
+##  1. Project Overview
 
 Modern AI applications interact with user prompts, external documents, websites, APIs, and third-party tools. These inputs can contain malicious instructions designed to manipulate an LLM.
 
@@ -34,7 +34,7 @@ It analyzes incoming requests, detects suspicious instructions, calculates risk 
 - Security event logging and monitoring
 - Web-based SOC dashboard
 
-## 🎯 2. Project Objectives
+##  2. Project Objectives
 
 - Develop a security gateway for LLM applications.
 - Detect direct and indirect prompt injection attacks.
@@ -46,7 +46,7 @@ It analyzes incoming requests, detects suspicious instructions, calculates risk 
 - Maintain security telemetry for investigation and monitoring.
 - Provide a centralized dashboard for security analysis.
 
-## ⚠️ 3. Why Prompt Injection Is Dangerous
+##  3. Why Prompt Injection Is Dangerous
 
 **1. System Prompt and Secret Exfiltration**
 
@@ -65,7 +65,7 @@ Jailbreak instructions and obfuscated payloads, including Base64, URL encoding, 
 External webpages, emails, documents, database records, and API responses may contain hidden instructions that influence an AI agent.
 
 
-## 🏗️ 4. System Architecture
+##  4. System Architecture
 
 Rampart follows a defense-in-depth architecture.
 
@@ -100,7 +100,7 @@ flowchart TD
 9. The SOC dashboard displays monitoring information.
 
 
-## 🔍 5. Detection Methodology
+##  5. Detection Methodology
 
 Rampart uses multiple detection layers to identify suspicious input and output behavior.
 
@@ -180,7 +180,7 @@ The tool policy enforcement component checks declared tools and LLM-returned too
 Tool permission enforcement operates independently of classifier risk scores.
 
 
-## 🛠️ 6. Technology Stack
+##  6. Technology Stack
 
 | Category | Technologies |
 |---|---|
@@ -199,7 +199,7 @@ Tool permission enforcement operates independently of classifier risk scores.
 | LLM Integration | OpenAI-compatible APIs, Ollama, LM Studio |
 
 
-## 🚀 7. Installation and Setup
+##  7. Installation and Setup
 
 ### Prerequisites
 
@@ -270,7 +270,7 @@ Open these URLs in your browser:
 
 ---
 
-## ⚙️ 8. Configuration
+##  8. Configuration
 
 Rampart supports configuration through YAML files and environment variables.
 
@@ -314,7 +314,7 @@ db_path: "rampart_audit.db"
 Never upload real API keys, passwords, or secret configuration files to GitHub.
 
 
-## 💻 9. Command-Line Interface
+##  9. Command-Line Interface
 
 Rampart provides a CLI for scanning prompts and operating the gateway.
 
@@ -411,7 +411,7 @@ The default configuration uses a warning threshold of `0.45` and a blocking thre
 A blocked request should not be forwarded to the upstream LLM.
 
 
-## 📊 11. SOC Security Dashboard
+##  11. SOC Security Dashboard
 
 Rampart includes a web-based Security Operations Center (SOC) dashboard for monitoring AI security activity.
 
@@ -481,7 +481,7 @@ The dashboard connects to the backend telemetry and SQLite database.
 
 ---
 
-## 🧪 12. Testing and Validation
+##  12. Testing and Validation
 
 Automated testing is used to validate the detection engine, security controls, API, and dashboard.
 
@@ -518,7 +518,7 @@ pytest tests/test_enterprise_security.py tests/test_security_audit_regressions.p
 
 ---
 
-## 📈 13. Benchmark Results
+##  13. Benchmark Results
 
 Rampart supports benchmark evaluation to measure prompt injection detection performance.
 
@@ -550,7 +550,7 @@ The benchmark methodology includes:
 Benchmark results should be generated from the actual dataset and configuration used for the evaluation.
 
 
-## 🔐 14. Security Considerations and Limitations
+##  14. Security Considerations and Limitations
 
 Rampart is designed as a defense-in-depth security layer, not a replacement for secure application architecture.
 
@@ -563,7 +563,7 @@ Important limitations include:
 - Backend authorization and tool permissions must still be enforced independently.
 
 
-## 🔮 15. Future Improvements
+##  15. Future Improvements
 
 - Advanced prompt injection classification.
 - Improved detection of indirect and multi-turn attacks.
@@ -575,7 +575,7 @@ Important limitations include:
 - Enhanced security analytics and reporting.
 
 
-## 🎓 16. Learning Outcomes
+##  16. Learning Outcomes
 
 Through this project, I explored:
 
@@ -590,7 +590,7 @@ Through this project, I explored:
 - Python development and automated testing.
 
 
-## 👩‍💻 17. Author
+##  17. Author
 
 **Ashwini Waghmare**
 
@@ -604,7 +604,7 @@ Areas of Interest:
 - Vulnerability Assessment and Penetration Testing
 
 
-## 📄 License
+##  License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
 
