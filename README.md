@@ -246,6 +246,9 @@ pip install -e ".[dev]"
 
 ### Step 5: Run Automated Tests
 
+![pytest](pytest.png)
+
+
 ```bash
 python -m pytest -v
 ```
